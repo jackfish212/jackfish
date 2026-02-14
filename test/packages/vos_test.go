@@ -1,5 +1,5 @@
 // Integration tests for VOS - testing external behavior across multiple components.
-package integration
+package vos_test
 
 import (
 	"context"
@@ -25,7 +25,7 @@ func TestVOSBasicOperations(t *testing.T) {
 
 	// Create test files
 	testFile := filepath.Join(tempDir, "test.txt")
-	if err := os.WriteFile(testFile, []byte("hello from local fs"), 0o644); err != nil {
+	if err := os.WriteFile(testFile, []byte("hello from local fs"), 0644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -164,7 +164,7 @@ func TestVOSBasicOperations(t *testing.T) {
 
 // TestVOSDeepNesting 验证用户在多层嵌套目录结构中操作文件的场景。
 // 用户故事：用户想要组织文件到多层嵌套的文件夹中，就像真实的文件系统结构一样。
-// 用户希望系统能够正确找到最深层路径匹配的文件。
+// 用户希望系统能够正确找到最深层的路径匹配的文件。
 func TestVOSDeepNesting(t *testing.T) {
 	ctx := context.Background()
 	v := vos.New()
@@ -254,7 +254,7 @@ func TestVOSShellIntegration(t *testing.T) {
 
 	// Set up mounts
 	tempDir := t.TempDir()
-	os.WriteFile(filepath.Join(tempDir, "local.txt"), []byte("local content"), 0o644)
+	os.WriteFile(filepath.Join(tempDir, "local.txt"), []byte("local content"), 0644)
 	v.Mount("/local", mounts.NewLocalFS(tempDir, vos.PermRO))
 
 	mem := mounts.NewMemFS(vos.PermRW)
@@ -338,9 +338,9 @@ func TestVOSSearchIntegration(t *testing.T) {
 
 	// Create local filesystem with test files
 	tempDir := t.TempDir()
-	os.WriteFile(filepath.Join(tempDir, "readme.md"), []byte("README content"), 0o644)
-	os.WriteFile(filepath.Join(tempDir, "main.go"), []byte("package main"), 0o644)
-	os.WriteFile(filepath.Join(tempDir, "utils.go"), []byte("package utils"), 0o644)
+	os.WriteFile(filepath.Join(tempDir, "readme.md"), []byte("README content"), 0644)
+	os.WriteFile(filepath.Join(tempDir, "main.go"), []byte("package main"), 0644)
+	os.WriteFile(filepath.Join(tempDir, "utils.go"), []byte("package utils"), 0644)
 
 	v.Mount("/local", mounts.NewLocalFS(tempDir, vos.PermRO))
 

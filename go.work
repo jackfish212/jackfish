@@ -1,6 +1,7 @@
-go 1.23
+go 1.24.0
 
 use (
 	./packages/vos
-	./test/packages/vos
+	./packages/llm
+	./test/packages
 )
