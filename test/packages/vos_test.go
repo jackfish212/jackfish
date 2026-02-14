@@ -605,3 +605,168 @@ func TestVOSVirtualDirectories(t *testing.T) {
 		}
 	})
 }
+
+// TestVOSFuncFSIntegration 验证用户通过 FuncFS 注册 Go 函数为可执行命令的场景。
+// 用户故事：用户想要将自定义的 Go 函数注册为虚拟文件系统中的可执行命令。
+// 用户希望这些函数可以通过 VOS 的统一接口执行，就像普通的二进制文件一样。
+func TestVOSFuncFSIntegration(t *testing.T) {
+	ctx := context.Background()
+	v := vos.New()
+
+	// Create FuncFS provider
+	funcFS := mounts.NewFuncFS()
+
+	// Register a greet function
+	funcFS.RegisterFunc("greet", func(_ context.Context, args []string, stdin string) (string, error) {
+		name := "World"
+		if len(args) > 0 {
+			name = strings.Join(args, " ")
+		}
+		return "Hello, " + name + "!\n", nil
+	}, mounts.FuncMeta{
+		Description: "Greet someone by name",
+		Usage:       "greet [--name <name>]",
+	})
+
+	// Register an echo function
+	funcFS.RegisterFunc("echo", func(_ context.Context, args []string, stdin string) (string, error) {
+		result := strings.Join(args, " ")
+		if stdin != "" {
+			result += " | stdin: " + stdin
+		}
+		return result + "\n", nil
+	}, mounts.FuncMeta{
+		Description: "Echo arguments and optional stdin",
+	})
+
+	// Mount FuncFS
+	if err := v.Mount("/bin", funcFS); err != nil {
+		t.Fatal(err)
+	}
+
+	s := v.Shell()
+
+	t.Run("列出已注册的函数", func(t *testing.T) {
+		userStory := "用户想要查看已注册了哪些函数"
+		result := s.Execute(ctx, "ls /bin")
+		if result.Code != 0 {
+			t.Errorf("%s: ls /bin failed: %s", userStory, result.Output)
+		}
+		if !strings.Contains(result.Output, "greet") {
+			t.Errorf("%s: output missing 'greet': %s", userStory, result.Output)
+		}
+		if !strings.Contains(result.Output, "echo") {
+			t.Errorf("%s: output missing 'echo': %s", userStory, result.Output)
+		}
+	})
+
+	t.Run("查看函数的帮助信息", func(t *testing.T) {
+		userStory := "用户想要了解某个函数的用途和使用方法"
+		result := s.Execute(ctx, "read /bin/greet")
+		if result.Code != 0 {
+			t.Errorf("%s: read /bin/greet failed: %s", userStory, result.Output)
+		}
+		if !strings.Contains(result.Output, "greet") {
+			t.Errorf("%s: help missing function name: %s", userStory, result.Output)
+		}
+		if !strings.Contains(result.Output, "Greet someone by name") {
+			t.Errorf("%s: help missing description: %s", userStory, result.Output)
+		}
+	})
+
+	t.Run("执行不带参数的函数", func(t *testing.T) {
+		userStory := "用户想要直接调用函数，使用默认参数"
+		result := s.Execute(ctx, "/bin/greet")
+		if result.Code != 0 {
+			t.Errorf("%s: execute failed: %s", userStory, result.Output)
+		}
+		if result.Output != "Hello, World!\n" {
+			t.Errorf("%s: output = %q, want 'Hello, World!\\n'", userStory, result.Output)
+		}
+	})
+
+	t.Run("执行带参数的函数", func(t *testing.T) {
+		userStory := "用户想要向函数传递参数"
+		result := s.Execute(ctx, "/bin/greet Alice Bob")
+		if result.Code != 0 {
+			t.Errorf("%s: execute failed: %s", userStory, result.Output)
+		}
+		if result.Output != "Hello, Alice Bob!\n" {
+			t.Errorf("%s: output = %q, want 'Hello, Alice Bob!\\n'", userStory, result.Output)
+		}
+	})
+
+	t.Run("执行能处理 stdin 的函数", func(t *testing.T) {
+		userStory := "用户想要通过管道向函数传递数据"
+		// Write test data to memfs
+		mem := mounts.NewMemFS(vos.PermRW)
+		mem.AddFile("data.txt", []byte("from stdin"), vos.PermRO)
+		v.Mount("/tmp", mem)
+
+		// Pipe: read /tmp/data.txt | /bin/echo process
+		result := s.Execute(ctx, "read /tmp/data.txt | /bin/echo")
+		if result.Code != 0 {
+			t.Errorf("%s: pipe execute failed: %s", userStory, result.Output)
+		}
+		if !strings.Contains(result.Output, "from stdin") {
+			t.Errorf("%s: output missing stdin data: %s", userStory, result.Output)
+		}
+	})
+
+	t.Run("动态注册新函数", func(t *testing.T) {
+		userStory := "用户想要在运行时添加新的函数"
+
+		// Register a new function
+		funcFS.RegisterFunc("reverse", func(_ context.Context, args []string, stdin string) (string, error) {
+			input := strings.Join(args, " ")
+			runes := []rune(input)
+			for i, j := 0, len(runes)-1; i < j; i, j = i+1, j-1 {
+				runes[i], runes[j] = runes[j], runes[i]
+			}
+			return string(runes) + "\n", nil
+		}, mounts.FuncMeta{
+			Description: "Reverse the input string",
+		})
+
+		// Execute newly registered function
+		result := s.Execute(ctx, "/bin/reverse hello")
+		if result.Code != 0 {
+			t.Errorf("%s: execute failed: %s", userStory, result.Output)
+		}
+		if result.Output != "olleh\n" {
+			t.Errorf("%s: output = %q, want 'olleh\\n'", userStory, result.Output)
+		}
+
+		// Verify it appears in listing
+		listResult := s.Execute(ctx, "ls /bin")
+		if !strings.Contains(listResult.Output, "reverse") {
+			t.Errorf("%s: new function not in listing: %s", userStory, listResult.Output)
+		}
+	})
+
+	t.Run("注销函数后无法访问", func(t *testing.T) {
+		userStory := "用户想要移除不再需要的函数"
+
+		// Unregister a function
+		removed := funcFS.UnregisterFunc("greet")
+		if !removed {
+			t.Errorf("%s: unregister should return true", userStory)
+		}
+
+		// Verify it's no longer accessible
+		result := s.Execute(ctx, "/bin/greet")
+		if result.Code == 0 {
+			t.Errorf("%s: execute should fail after unregister", userStory)
+		}
+		// Error comes from VOS path resolution, not "error:" format
+		if !strings.Contains(result.Output, "not found") {
+			t.Errorf("%s: error message missing: %s", userStory, result.Output)
+		}
+
+		// Verify it's gone from listing
+		listResult := s.Execute(ctx, "ls /bin")
+		if strings.Contains(listResult.Output, "greet") {
+			t.Errorf("%s: unregistered function still in listing: %s", userStory, listResult.Output)
+		}
+	})
+}

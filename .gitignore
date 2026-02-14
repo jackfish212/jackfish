@@ -1,0 +1,7 @@
+# Test configuration files (contains API keys)
+*.test.json
+
+# Cursor IDE
+.specstory
+.cursorignore
+.cursorindexingignore

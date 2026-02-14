@@ -219,11 +219,10 @@ func TestMemFSList(t *testing.T) {
 			checkNames: []string{"nested.txt"},
 		},
 		{
-			name:      "列出不存在的目录（返回空列表）",
-			userStory: "用户尝试列出一个不存在的目录的内容，系统返回空列表而不是报错",
+			name:      "列出不存在的目录",
+			userStory: "用户尝试列出一个不存在的目录的内容，系统应该报错",
 			path:      "nonexistent",
-			wantErr:   nil,
-			wantCount: 0,
+			wantErr:   vos.ErrNotFound,
 		},
 	}
 
@@ -339,7 +338,7 @@ func TestMemFSWrite(t *testing.T) {
 			t.Fatalf("%s: 验证写入失败: %v", userStory, err)
 		}
 		if entry.IsDir {
-			t.Error("%s: 写入的条目不应该是目录", userStory)
+			t.Errorf("%s: 写入的条目不应该是目录", userStory)
 		}
 	})
 
