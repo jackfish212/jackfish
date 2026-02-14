@@ -219,11 +219,10 @@ func TestMemFSList(t *testing.T) {
 			checkNames: []string{"nested.txt"},
 		},
 		{
-			name:      "列出不存在的目录（返回空列表）",
-			userStory: "用户尝试列出一个不存在的目录的内容，系统返回空列表而不是报错",
+			name:      "列出不存在的目录",
+			userStory: "用户尝试列出一个不存在的目录，应该收到错误",
 			path:      "nonexistent",
-			wantErr:   nil,
-			wantCount: 0,
+			wantErr:   vos.ErrNotFound,
 		},
 	}
 
@@ -239,7 +238,8 @@ func TestMemFSList(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%s: 意外的错误: %v", tt.userStory, err)
 			}
-			if len(entries) != tt.wantCount {
+			// Only check count if wantCount is specified
+			if tt.wantCount > 0 && len(entries) != tt.wantCount {
 				t.Errorf("%s: 期望 %d 个条目，实际 %d", tt.userStory, tt.wantCount, len(entries))
 			}
 			if len(tt.checkNames) > 0 {

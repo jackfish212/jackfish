@@ -148,6 +148,11 @@ func (fs *MemFS) List(_ context.Context, path string, _ vos.ListOpts) ([]vos.Ent
 		}
 	}
 
+	// If path is not root and no entries were found, return error
+	if path != "" && len(entries) == 0 {
+		return nil, fmt.Errorf("%w: %s", vos.ErrNotFound, path)
+	}
+
 	sort.Slice(entries, func(i, j int) bool {
 		return entries[i].Name < entries[j].Name
 	})
