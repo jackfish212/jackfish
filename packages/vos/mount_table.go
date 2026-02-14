@@ -1,0 +1,183 @@
+package vos
+
+import (
+	"fmt"
+	"path"
+	"sort"
+	"strings"
+	"sync"
+)
+
+// mountRecord binds a path to a Provider implementation.
+type mountRecord struct {
+	path     string
+	provider Provider
+}
+
+// MountTable manages all mount points and resolves arbitrary paths to the
+// correct Provider plus the remaining inner path.
+type MountTable struct {
+	mu      sync.RWMutex
+	records []mountRecord
+}
+
+// NewMountTable creates an empty mount table.
+func NewMountTable() *MountTable {
+	return &MountTable{}
+}
+
+// Mount registers a Provider at the given path.
+func (t *MountTable) Mount(mountPath string, p Provider) error {
+	mountPath = CleanPath(mountPath)
+
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	for _, r := range t.records {
+		if r.path == mountPath {
+			return fmt.Errorf("%w: %s", ErrAlreadyMounted, mountPath)
+		}
+	}
+
+	t.records = append(t.records, mountRecord{path: mountPath, provider: p})
+
+	// Sort by path length descending so longest-prefix match wins.
+	sort.Slice(t.records, func(i, j int) bool {
+		return len(t.records[i].path) > len(t.records[j].path)
+	})
+
+	return nil
+}
+
+// Unmount removes the mount at the given path.
+func (t *MountTable) Unmount(mountPath string) error {
+	mountPath = CleanPath(mountPath)
+
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	for i, r := range t.records {
+		if r.path == mountPath {
+			t.records = append(t.records[:i], t.records[i+1:]...)
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: mount %s", ErrNotFound, mountPath)
+}
+
+// Resolve finds the provider and inner path for a given full path.
+//
+// Example:
+//
+//	table has "/tools/github" → mcpToolProvider
+//	Resolve("/tools/github/create-issue")
+//	  → provider=mcpToolProvider, innerPath="create-issue", nil
+func (t *MountTable) Resolve(fullPath string) (Provider, string, error) {
+	fullPath = CleanPath(fullPath)
+
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+
+	for _, r := range t.records {
+		if fullPath == r.path {
+			return r.provider, "", nil
+		}
+		if strings.HasPrefix(fullPath, r.path+"/") {
+			inner := fullPath[len(r.path)+1:]
+			return r.provider, inner, nil
+		}
+	}
+	return nil, "", fmt.Errorf("%w: no mount for %s", ErrNotFound, fullPath)
+}
+
+// ChildMounts returns virtual directory entries for mount points directly
+// under dirPath. This enables navigating paths like "/tools" even when no
+// mount is registered at "/tools" itself — as long as there are mounts
+// under "/tools/…".
+//
+// Example:
+//
+//	mounts: /tools/github, /tools/email, /mnt/notes
+//	ChildMounts("/")      → [mnt, tools]
+//	ChildMounts("/tools") → [email, github]
+func (t *MountTable) ChildMounts(dirPath string) []Entry {
+	dirPath = CleanPath(dirPath)
+
+	// Normalise so we can use HasPrefix uniformly.
+	prefix := dirPath + "/"
+	if dirPath == "/" {
+		prefix = "/"
+	}
+
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+
+	seen := make(map[string]bool)
+	var entries []Entry
+
+	for _, r := range t.records {
+		var rest string
+		if dirPath == "/" {
+			rest = strings.TrimPrefix(r.path, "/")
+		} else if strings.HasPrefix(r.path, prefix) {
+			rest = r.path[len(prefix):]
+		} else {
+			continue
+		}
+
+		if rest == "" {
+			continue
+		}
+
+		// Take the first path component.
+		name := rest
+		if idx := strings.IndexByte(rest, '/'); idx >= 0 {
+			name = rest[:idx]
+		}
+
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+
+		entryPath := path.Join(dirPath, name)
+		entries = append(entries, Entry{
+			Name:  name,
+			Path:  entryPath,
+			IsDir: true,
+			Perm:  PermRX,
+		})
+	}
+
+	sort.Slice(entries, func(i, j int) bool {
+		return entries[i].Name < entries[j].Name
+	})
+
+	return entries
+}
+
+// All returns every registered mount path (sorted by path length descending).
+func (t *MountTable) All() []string {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+
+	paths := make([]string, len(t.records))
+	for i, r := range t.records {
+		paths[i] = r.path
+	}
+	return paths
+}
+
+// CleanPath normalises a VOS path: forward-slashes, no trailing slash,
+// always starts with "/".
+func CleanPath(p string) string {
+	p = strings.ReplaceAll(p, "\\", "/")
+	p = path.Clean(p)
+	if p == "." || p == "" {
+		return "/"
+	}
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p
+	}
+	return p
+}
