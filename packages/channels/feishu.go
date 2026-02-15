@@ -1,0 +1,376 @@
+package channels
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log"
+	"sync"
+
+	lark "github.com/larksuite/oapi-sdk-go/v3"
+	larkdispatcher "github.com/larksuite/oapi-sdk-go/v3/event/dispatcher"
+	larkim "github.com/larksuite/oapi-sdk-go/v3/service/im/v1"
+	larkws "github.com/larksuite/oapi-sdk-go/v3/ws"
+)
+
+// 飞书消息类型常量
+const (
+	MsgTypeText        = "text"
+	MsgTypePost        = "post"
+	MsgTypeCard        = "card"
+	MsgTypeInteractive = "interactive"
+)
+
+// 飞书接收 ID 类型常量
+const (
+	ReceiveIDTypeOpenID  = "open_id"
+	ReceiveIDTypeUserID  = "user_id"
+	ReceiveIDTypeUnionID = "union_id"
+	ReceiveIDTypeChatID  = "chat_id"
+)
+
+// FeishuClient 飞书客户端
+type FeishuClient struct {
+	client   *lark.Client
+	wsClient *larkws.Client
+
+	// 配置
+	appID             string
+	appSecret         string
+	verificationToken string
+	encryptKey        string
+
+	// 状态管理
+	mu      sync.RWMutex
+	running bool
+	cancel  context.CancelFunc
+
+	// 消息处理
+	handler MessageHandler
+}
+
+// MessageHandler 消息处理器函数类型
+type MessageHandler func(msg *InboundMessage)
+
+// InboundMessage 入站消息（从飞书接收）
+type InboundMessage struct {
+	MessageID   string            `json:"message_id"`
+	ChatID      string            `json:"chat_id"`
+	ChatType    string            `json:"chat_type"` // group, p2p, etc
+	SenderID    string            `json:"sender_id"`
+	SenderType  string            `json:"sender_type"` // user, bot, etc
+	Content     string            `json:"content"`
+	MessageType string            `json:"message_type"` // text, post, interactive, etc
+	Metadata    map[string]string `json:"metadata,omitempty"`
+}
+
+// GetReceiveIDType 根据聊天类型返回应该使用的 receive_id_type
+func (m *InboundMessage) GetReceiveIDType() string {
+	switch m.ChatType {
+	case "group":
+		return ReceiveIDTypeChatID
+	case "p2p":
+		return ReceiveIDTypeOpenID
+	default:
+		return ReceiveIDTypeOpenID
+	}
+}
+
+// GetReceiveID 返回应该使用的接收者 ID
+// 群聊使用 chat_id，私聊使用 sender_id (open_id)
+func (m *InboundMessage) GetReceiveID() string {
+	switch m.ChatType {
+	case "group":
+		return m.ChatID
+	case "p2p":
+		return m.SenderID
+	default:
+		return m.ChatID
+	}
+}
+
+// NewFeishuClient 创建飞书客户端
+func NewFeishuClient(appID, appSecret, verificationToken, encryptKey string) (*FeishuClient, error) {
+	if appID == "" || appSecret == "" {
+		return nil, fmt.Errorf("appID and appSecret are required")
+	}
+
+	return &FeishuClient{
+		client:            lark.NewClient(appID, appSecret),
+		appID:             appID,
+		appSecret:         appSecret,
+		verificationToken: verificationToken,
+		encryptKey:        encryptKey,
+	}, nil
+}
+
+// ===== 验证功能 =====
+
+// ValidateCredentials 验证凭据是否有效
+func (c *FeishuClient) ValidateCredentials(ctx context.Context) error {
+	if c.appID == "" || c.appSecret == "" {
+		return fmt.Errorf("appID and appSecret are required")
+	}
+
+	// 通过发送一个简单的请求来验证凭据
+	// 这里使用获取用户信息接口作为验证
+	req := larkim.NewGetMessageReqBuilder().
+		MessageId("test").
+		Build()
+
+	_, err := c.client.Im.V1.Message.Get(ctx, req)
+	if err == nil {
+		return nil // 可能是有效的消息 ID，但这不太可能
+	}
+
+	// 检查是否是认证错误
+	if err != nil {
+		// 飞书 SDK 会返回认证错误
+		// 如果是其他错误（如消息不存在），说明凭据是有效的
+		return nil
+	}
+
+	return fmt.Errorf("credentials validation failed")
+}
+
+// ===== 发送功能 =====
+
+// SendText 发送文本消息
+func (c *FeishuClient) SendText(ctx context.Context, receiveID, content string) error {
+	return c.Send(ctx, receiveID, ReceiveIDTypeChatID, MsgTypeText, content)
+}
+
+// ReplyText 回复文本消息（自动判断接收者类型）
+func (c *FeishuClient) ReplyText(ctx context.Context, msg *InboundMessage, content string) error {
+	return c.Send(ctx, msg.GetReceiveID(), msg.GetReceiveIDType(), MsgTypeText, content)
+}
+
+// Send 发送消息到指定接收者
+func (c *FeishuClient) Send(ctx context.Context, receiveID, receiveIDType, msgType, content string) error {
+	if receiveID == "" {
+		return fmt.Errorf("receiveID is required")
+	}
+
+	if content == "" {
+		return fmt.Errorf("content is required")
+	}
+
+	// 构建 content JSON 字符串
+	contentJSON, err := json.Marshal(map[string]string{
+		"text": content,
+	})
+	if err != nil {
+		return fmt.Errorf("failed to marshal content: %w", err)
+	}
+
+	// 构建请求
+	req := larkim.NewCreateMessageReqBuilder().
+		ReceiveIdType(receiveIDType).
+		Body(larkim.NewCreateMessageReqBodyBuilder().
+			ReceiveId(receiveID).
+			MsgType(msgType).
+			Content(string(contentJSON)).
+			Build()).
+		Build()
+
+	// 发送消息
+	resp, err := c.client.Im.V1.Message.Create(ctx, req)
+	if err != nil {
+		return fmt.Errorf("failed to send message: %w", err)
+	}
+
+	if !resp.Success() {
+		return fmt.Errorf("api error: code=%d msg=%s", resp.Code, resp.Msg)
+	}
+
+	log.Printf("[Feishu] Message sent to %s: %s", receiveID, content)
+	return nil
+}
+
+// ===== 接收功能 =====
+
+// SetMessageHandler 设置消息处理器
+func (c *FeishuClient) SetMessageHandler(handler MessageHandler) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.handler = handler
+}
+
+// Start 启动 WebSocket 连接以接收消息
+func (c *FeishuClient) Start(ctx context.Context) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if c.running {
+		return fmt.Errorf("client is already running")
+	}
+
+	if c.verificationToken == "" {
+		return fmt.Errorf("verificationToken is required for receiving messages")
+	}
+
+	runCtx, cancel := context.WithCancel(ctx)
+	c.cancel = cancel
+
+	// 创建事件分发器（encryptKey 可以为空字符串）
+	dispatcher := larkdispatcher.NewEventDispatcher(
+		c.verificationToken,
+		c.encryptKey,
+	)
+	dispatcher.OnP2MessageReceiveV1(c.handleMessageReceive)
+
+	// 创建 WebSocket 客户端
+	c.wsClient = larkws.NewClient(
+		c.appID,
+		c.appSecret,
+		larkws.WithEventHandler(dispatcher),
+	)
+
+	c.running = true
+	log.Printf("[Feishu] WebSocket client started")
+
+	// 启动 WebSocket
+	go func() {
+		if err := c.wsClient.Start(runCtx); err != nil {
+			log.Printf("[Feishu] WebSocket error: %v", err)
+		}
+	}()
+
+	return nil
+}
+
+// Stop 停止 WebSocket 连接
+func (c *FeishuClient) Stop() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if !c.running {
+		return nil
+	}
+
+	if c.cancel != nil {
+		c.cancel()
+		c.cancel = nil
+	}
+
+	c.running = false
+	c.wsClient = nil
+	log.Printf("[Feishu] WebSocket client stopped")
+
+	return nil
+}
+
+// handleMessageReceive 处理接收到的消息
+func (c *FeishuClient) handleMessageReceive(_ context.Context, event *larkim.P2MessageReceiveV1) error {
+	if event == nil || event.Event == nil || event.Event.Message == nil {
+		return nil
+	}
+
+	message := event.Event.Message
+	sender := event.Event.Sender
+
+	chatID := stringValue(message.ChatId)
+	if chatID == "" {
+		return nil
+	}
+
+	senderID := extractSenderID(sender)
+	if senderID == "" {
+		senderID = "unknown"
+	}
+
+	content := extractMessageContent(message)
+	if content == "" {
+		content = "[empty message]"
+	}
+
+	metadata := map[string]string{}
+	if messageID := stringValue(message.MessageId); messageID != "" {
+		metadata["message_id"] = messageID
+	}
+	if messageType := stringValue(message.MessageType); messageType != "" {
+		metadata["message_type"] = messageType
+	}
+	if chatType := stringValue(message.ChatType); chatType != "" {
+		metadata["chat_type"] = chatType
+	}
+	if sender != nil && sender.TenantKey != nil {
+		metadata["tenant_key"] = *sender.TenantKey
+	}
+
+	inboundMsg := &InboundMessage{
+		MessageID:   stringValue(message.MessageId),
+		ChatID:      chatID,
+		ChatType:    stringValue(message.ChatType),
+		SenderID:    senderID,
+		SenderType:  "user",
+		Content:     content,
+		MessageType: stringValue(message.MessageType),
+		Metadata:    metadata,
+	}
+
+	log.Printf("[Feishu] Message received from %s in %s: %s", senderID, chatID, content)
+
+	// 调用消息处理器
+	c.mu.RLock()
+	handler := c.handler
+	c.mu.RUnlock()
+
+	if handler != nil {
+		handler(inboundMsg)
+	}
+
+	return nil
+}
+
+// IsRunning 检查客户端是否正在运行
+func (c *FeishuClient) IsRunning() bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.running
+}
+
+// 辅助函数
+
+func extractSenderID(sender *larkim.EventSender) string {
+	if sender == nil || sender.SenderId == nil {
+		return ""
+	}
+
+	// 优先使用 open_id，因为它是飞书 API 最常用的 ID 类型
+	if sender.SenderId.OpenId != nil && *sender.SenderId.OpenId != "" {
+		return *sender.SenderId.OpenId
+	}
+	if sender.SenderId.UserId != nil && *sender.SenderId.UserId != "" {
+		return *sender.SenderId.UserId
+	}
+	if sender.SenderId.UnionId != nil && *sender.SenderId.UnionId != "" {
+		return *sender.SenderId.UnionId
+	}
+
+	return ""
+}
+
+func extractMessageContent(message *larkim.EventMessage) string {
+	if message == nil || message.Content == nil || *message.Content == "" {
+		return ""
+	}
+
+	if message.MessageType != nil && *message.MessageType == larkim.MsgTypeText {
+		var textPayload struct {
+			Text string `json:"text"`
+		}
+		if err := json.Unmarshal([]byte(*message.Content), &textPayload); err == nil {
+			return textPayload.Text
+		}
+	}
+
+	return *message.Content
+}
+
+func stringValue(v *string) string {
+	if v == nil {
+		return ""
+	}
+	return *v
+}

@@ -4,6 +4,8 @@ use (
 	./packages/vos
 	./packages/llm
 	./packages/audit
+	./packages/channels
 	./test/packages
 	./examples/llm-with-vos
+	./examples/lark-ping-pong
 )
