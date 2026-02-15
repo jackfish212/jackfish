@@ -55,25 +55,95 @@ func (s *Shell) Execute(ctx context.Context, cmdLine string) *ExecResult {
 
 	segments := splitPipe(cmdLine)
 
-	var lastResult *ExecResult
-	var pipeInput io.Reader
+	// Single command: direct execution (preserve existing behavior).
+	if len(segments) == 1 {
+		seg := strings.TrimSpace(segments[0])
+		if seg == "" {
+			return &ExecResult{}
+		}
+		return s.executeSingle(ctx, seg, nil)
+	}
 
-	for _, seg := range segments {
+	// Multi-segment pipe: stream intermediate segments, buffer only the final segment.
+	var pipeInput io.Reader
+	var closers []io.Closer
+	defer func() {
+		for _, c := range closers {
+			c.Close()
+		}
+	}()
+
+	for i, seg := range segments {
 		seg = strings.TrimSpace(seg)
 		if seg == "" {
 			continue
 		}
-		lastResult = s.executeSingle(ctx, seg, pipeInput)
-		if lastResult.Code != 0 {
-			return lastResult
+
+		isLast := i == len(segments)-1
+		if isLast {
+			// Final segment: collect as ExecResult.
+			return s.executeSingle(ctx, seg, pipeInput)
 		}
-		pipeInput = strings.NewReader(lastResult.Output)
+
+		// Intermediate segment: stream output to next segment.
+		rc, errResult := s.executeSingleStream(ctx, seg, pipeInput)
+		if errResult != nil {
+			return errResult
+		}
+		closers = append(closers, rc)
+		pipeInput = rc
 	}
 
-	if lastResult == nil {
-		return &ExecResult{}
+	return &ExecResult{}
+}
+
+// executeSingleStream runs a single command and returns streaming output.
+// Success returns (io.ReadCloser, nil); failure returns (nil, *ExecResult).
+func (s *Shell) executeSingleStream(ctx context.Context, cmdLine string, stdin io.Reader) (io.ReadCloser, *ExecResult) {
+	args := tokenize(cmdLine)
+	if len(args) == 0 {
+		return nil, &ExecResult{}
 	}
-	return lastResult
+
+	cmd := args[0]
+	cmdArgs := args[1:]
+
+	switch cmd {
+	case "ls":
+		result := s.cmdLs(ctx, cmdArgs)
+		return io.NopCloser(strings.NewReader(result.Output)), nil
+	case "read", "cat":
+		rc, errResult := s.cmdReadStream(ctx, cmdArgs)
+		if errResult != nil {
+			return nil, errResult
+		}
+		return rc, nil
+	case "write":
+		result := s.cmdWrite(ctx, cmdArgs, stdin)
+		return io.NopCloser(strings.NewReader(result.Output)), nil
+	case "stat":
+		result := s.cmdStat(ctx, cmdArgs)
+		return io.NopCloser(strings.NewReader(result.Output)), nil
+	case "search", "grep":
+		result := s.cmdSearch(ctx, cmdArgs)
+		return io.NopCloser(strings.NewReader(result.Output)), nil
+	case "mount":
+		result := s.cmdMount()
+		return io.NopCloser(strings.NewReader(result.Output)), nil
+	case "cd":
+		result := s.cmdCd(cmdArgs)
+		return io.NopCloser(strings.NewReader(result.Output)), nil
+	case "pwd":
+		result := &ExecResult{Output: s.cwd + "\n"}
+		return io.NopCloser(strings.NewReader(result.Output)), nil
+	default:
+		// Treat as path to execute.
+		rc, errResult := s.cmdExecStream(ctx, cmd, cmdArgs, stdin)
+		if errResult != nil {
+			return nil, errResult
+		}
+		return rc, nil
+	}
 }
 
 // executeSingle runs a single command (no pipes).
@@ -305,6 +375,51 @@ func (s *Shell) cmdExec(ctx context.Context, cmdPath string, args []string, stdi
 	var buf bytes.Buffer
 	io.Copy(&buf, rc)
 	return &ExecResult{Output: buf.String()}
+}
+
+// cmdExecStream handles execution of arbitrary paths without buffering.
+// Returns the raw io.ReadCloser from vos.Exec() for streaming.
+func (s *Shell) cmdExecStream(ctx context.Context, cmdPath string, args []string, stdin io.Reader) (io.ReadCloser, *ExecResult) {
+	target := s.absPath(cmdPath)
+
+	// -h / --help → read the entry for help text.
+	for _, a := range args {
+		if a == "-h" || a == "--help" {
+			rc, err := s.vos.Open(ctx, target)
+			if err != nil {
+				return nil, &ExecResult{Output: fmt.Sprintf("%s: %v\n", cmdPath, err), Code: 1}
+			}
+			return rc, nil
+		}
+	}
+
+	// Check if path is a directory → fall back to ls (buffered).
+	if entry, err := s.vos.Stat(ctx, target); err == nil && entry.IsDir {
+		result := s.cmdLs(ctx, []string{target})
+		return io.NopCloser(strings.NewReader(result.Output)), nil
+	}
+
+	rc, err := s.vos.Exec(ctx, target, args, stdin)
+	if err != nil {
+		return nil, &ExecResult{Output: fmt.Sprintf("%s: %v\n", cmdPath, err), Code: 1}
+	}
+	return rc, nil
+}
+
+// cmdReadStream handles read/cat commands without buffering.
+// Returns the raw io.ReadCloser from vos.Open() for streaming.
+func (s *Shell) cmdReadStream(ctx context.Context, args []string) (io.ReadCloser, *ExecResult) {
+	if len(args) == 0 {
+		return nil, &ExecResult{Output: "read: missing path\n", Code: 1}
+	}
+
+	target := s.absPath(args[0])
+
+	rc, err := s.vos.Open(ctx, target)
+	if err != nil {
+		return nil, &ExecResult{Output: fmt.Sprintf("read: %v\n", err), Code: 1}
+	}
+	return rc, nil
 }
 
 // -----------------------------------------------------------------------
