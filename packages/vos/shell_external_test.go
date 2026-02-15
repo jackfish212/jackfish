@@ -191,3 +191,70 @@ func TestShellCdWithBuiltins(t *testing.T) {
 		t.Errorf("cwd = %q, want /", s.Cwd())
 	}
 }
+
+// TestShellLsWithFlags 验证 ls 命令解析 -l 和 -a 参数但不改变输出。
+// 用户故事：用户希望 ls 命令能够识别常见的 -l 和 -a 标志，但暂时只解析不改变行为。
+func TestShellLsWithFlags(t *testing.T) {
+	ctx := context.Background()
+	v := vos.New()
+	mem := mounts.NewMemFS(vos.PermRW)
+	mem.AddFile("test.txt", []byte("hello"), vos.PermRO)
+	if err := v.Mount("/mem", mem); err != nil {
+		t.Fatal(err)
+	}
+	s := v.Shell()
+
+	tests := []struct {
+		name      string
+		userStory string
+		command   string
+		wantCode  int
+	}{
+		{
+			name:      "ls 支持 -l 参数",
+			userStory: "用户使用 ls -l 列出文件详细信息（暂时解析但不改变输出）",
+			command:   "ls -l /mem",
+			wantCode:  0,
+		},
+		{
+			name:      "ls 支持 -a 参数",
+			userStory: "用户使用 ls -a 显示所有文件包括隐藏文件（暂时解析但不改变输出）",
+			command:   "ls -a /mem",
+			wantCode:  0,
+		},
+		{
+			name:      "ls 支持 -la 组合参数",
+			userStory: "用户使用 ls -la 组合参数（暂时解析但不改变输出）",
+			command:   "ls -la /mem",
+			wantCode:  0,
+		},
+		{
+			name:      "ls 支持 -al 组合参数",
+			userStory: "用户使用 ls -al 组合参数（暂时解析但不改变输出）",
+			command:   "ls -al /mem",
+			wantCode:  0,
+		},
+		{
+			name:      "ls 参数可以放在路径后面",
+			userStory: "用户将参数放在路径后面（暂时解析但不改变输出）",
+			command:   "ls /mem -l",
+			wantCode:  0,
+		},
+		{
+			name:      "ls 支持 -ll 组合参数",
+			userStory: "用户使用 ls -ll 组合参数（暂时解析但不改变输出）",
+			command:   "ls -ll /mem",
+			wantCode:  0,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := s.Execute(ctx, tt.command)
+			if result.Code != tt.wantCode {
+				t.Errorf("%s: Execute(%q) code = %d, want %d, output: %s",
+					tt.userStory, tt.command, result.Code, tt.wantCode, result.Output)
+			}
+		})
+	}
+}

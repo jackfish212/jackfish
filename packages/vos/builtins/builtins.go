@@ -43,6 +43,33 @@ func resolvePath(cwd, p string) string {
 	return vos.CleanPath(cwd + "/" + p)
 }
 
+// parseLsFlags extracts -l and -a flags from args and returns filtered args.
+// Returns (showLongFormat, showAll, filteredArgs).
+// Supports: -l, -a, -la, -al, -ll, -aa, etc. (any combination of l and a).
+func parseLsFlags(args []string) (bool, bool, []string) {
+	var showLong, showAll bool
+	var filtered []string
+
+	for _, arg := range args {
+		if strings.HasPrefix(arg, "-") && arg != "-" && arg != "--" {
+			// Parse flags like -l, -a, -la, -al, -ll, etc.
+			flagContent := strings.TrimPrefix(arg, "-")
+			for _, ch := range flagContent {
+				switch ch {
+				case 'l':
+					showLong = true
+				case 'a':
+					showAll = true
+				}
+			}
+		} else {
+			filtered = append(filtered, arg)
+		}
+	}
+
+	return showLong, showAll, filtered
+}
+
 // ---------------------------------------------------------------------------
 // Builtin command implementations (ExecFunc)
 // ---------------------------------------------------------------------------
@@ -52,13 +79,17 @@ func builtinLs(v *vos.VirtualOS) mounts.ExecFunc {
 		if hasFlag(args, "-h", "--help") {
 			return io.NopCloser(strings.NewReader("ls — list directory entries\nUsage: ls [path]\n")), nil
 		}
+
+		// Parse -l and -a flags (currently parsed but not used in output)
+		_, _, filteredArgs := parseLsFlags(args)
+
 		cwd := vos.Env(ctx, "CWD")
 		if cwd == "" {
 			cwd = "/"
 		}
 		target := cwd
-		if len(args) > 0 {
-			target = resolvePath(cwd, args[0])
+		if len(filteredArgs) > 0 {
+			target = resolvePath(cwd, filteredArgs[0])
 		}
 		entries, err := v.List(ctx, target, vos.ListOpts{})
 		if err != nil {
