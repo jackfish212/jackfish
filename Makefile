@@ -17,7 +17,7 @@ endif
 # Platform settings
 PLATFORMS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64
 
-.PHONY: all clean build jackfish-cli llm-with-vos lark-ping-pong examples help
+.PHONY: all clean build jackfish-cli llm-with-vos lark-ping-pong lark-with-agent-vos examples help
 
 # Default target
 all: build
@@ -47,8 +47,14 @@ lark-ping-pong: $(BIN_DIR)
 	@$(GO) build $(GOFLAGS) -o $(BIN_DIR)/lark-ping-pong$(EXE) ./examples/lark-ping-pong/main.go
 	@echo "Built $(BIN_DIR)/lark-ping-pong$(EXE)"
 
+# Build lark-with-agent-vos example
+lark-with-agent-vos: $(BIN_DIR)
+	@echo "Building lark-with-agent-vos example..."
+	@$(GO) build $(GOFLAGS) -o $(BIN_DIR)/lark-with-agent-vos$(EXE) ./examples/lark-with-agent-vos/main.go
+	@echo "Built $(BIN_DIR)/lark-with-agent-vos$(EXE)"
+
 # Build all examples
-examples: llm-with-vos lark-ping-pong
+examples: llm-with-vos lark-ping-pong lark-with-agent-vos
 
 # Build for multiple platforms
 build-all: $(BIN_DIR)
@@ -84,21 +90,23 @@ help:
 	@echo "Usage: make [target]"
 	@echo ""
 	@echo "Targets:"
-	@echo "  all             - Build all (default)"
-	@echo "  build           - Build jackfish-cli and examples for current platform"
-	@echo "  jackfish-cli    - Build jackfish-cli"
-	@echo "  examples        - Build all examples"
-	@echo "  llm-with-vos    - Build llm-with-vos example"
-	@echo "  lark-ping-pong  - Build lark-ping-pong example"
-	@echo "  build-all       - Build for multiple platforms"
-	@echo "  clean           - Remove build artifacts"
-	@echo "  run             - Build and run jackfish-cli (use ARGS='...' for args)"
-	@echo "  install         - Install to GOPATH/bin"
-	@echo "  help            - Show this help message"
+	@echo "  all                 - Build all (default)"
+	@echo "  build               - Build jackfish-cli and examples for current platform"
+	@echo "  jackfish-cli        - Build jackfish-cli"
+	@echo "  examples            - Build all examples"
+	@echo "  llm-with-vos        - Build llm-with-vos example"
+	@echo "  lark-ping-pong      - Build lark-ping-pong example"
+	@echo "  lark-with-agent-vos - Build lark-with-agent-vos example"
+	@echo "  build-all           - Build for multiple platforms"
+	@echo "  clean               - Remove build artifacts"
+	@echo "  run                 - Build and run jackfish-cli (use ARGS='...' for args)"
+	@echo "  install             - Install to GOPATH/bin"
+	@echo "  help                - Show this help message"
 	@echo ""
 	@echo "Examples:"
 	@echo "  make build"
 	@echo "  make run ARGS='-i'"
 	@echo "  make llm-with-vos"
 	@echo "  make lark-ping-pong"
+	@echo "  make lark-with-agent-vos"
 	@echo "  make build-all"

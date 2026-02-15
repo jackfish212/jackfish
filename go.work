@@ -8,4 +8,5 @@ use (
 	./test/packages
 	./examples/llm-with-vos
 	./examples/lark-ping-pong
+	./examples/lark-with-agent-vos
 )
