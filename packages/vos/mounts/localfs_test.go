@@ -15,8 +15,10 @@ import (
 // 用户故事：用户想要将本地文件系统的一个目录挂载到虚拟操作系统中，以便在统一的环境中访问本地文件。
 func TestNewLocalFS(t *testing.T) {
 	fs := NewLocalFS("/tmp", vos.PermRO)
-	if fs.root != "/tmp" {
-		t.Errorf("root = %q, want /tmp", fs.root)
+	// filepath.Clean converts to platform-specific separators
+	wantRoot := filepath.Clean("/tmp")
+	if fs.root != wantRoot {
+		t.Errorf("root = %q, want %q", fs.root, wantRoot)
 	}
 	if fs.perm != vos.PermRO {
 		t.Errorf("perm = %v, want %v", fs.perm, vos.PermRO)
@@ -27,39 +29,40 @@ func TestNewLocalFS(t *testing.T) {
 // 用户故事：用户在虚拟文件系统中操作文件时，系统需要将虚拟路径正确转换为主机文件系统的实际路径。
 func TestLocalFSHostPath(t *testing.T) {
 	tests := []struct {
-		name         string
-		userStory    string
-		root         string
-		vosPath      string
-		wantContains string
+		name      string
+		userStory string
+		root      string
+		vosPath   string
+		wantPath  string
 	}{
 		{
-			name:         "空路径返回根目录",
-			userStory:    "用户使用空路径访问时，应该返回根目录",
-			root:         "/base",
-			vosPath:      "",
-			wantContains: "/base",
+			name:      "空路径返回根目录",
+			userStory: "用户使用空路径访问时，应该返回根目录",
+			root:      "/base",
+			vosPath:   "",
+			wantPath:  "/base",
 		},
 		{
-			name:         "简单文件路径",
-			userStory:    "用户访问根目录下的文件",
-			root:         "/base",
-			vosPath:      "file.txt",
-			wantContains: filepath.Join("/base", "file.txt"),
+			name:      "简单文件路径",
+			userStory: "用户访问根目录下的文件",
+			root:      "/base",
+			vosPath:   "file.txt",
+			wantPath:  filepath.Join("/base", "file.txt"),
 		},
 		{
-			name:         "嵌套路径",
-			userStory:    "用户访问子目录中的文件",
-			root:         "/base",
-			vosPath:      "dir/file.txt",
-			wantContains: filepath.Join("base", "dir", "file.txt"),
+			name:      "嵌套路径",
+			userStory: "用户访问子目录中的文件",
+			root:      "/base",
+			vosPath:   "dir/file.txt",
+			wantPath:  filepath.Join("/base", "dir", "file.txt"),
 		},
 		{
-			name:         "Windows系统上的Unix风格路径",
-			userStory:    "Windows用户使用Unix风格的路径访问文件",
-			root:         "C:/base",
-			vosPath:      "sub/file",
-			wantContains: filepath.Join("C:", "base", "sub", "file"),
+			name:      "Windows系统上的Unix风格路径",
+			userStory: "Windows用户使用Unix风格的路径访问文件",
+			root:      "C:/base",
+			vosPath:   "sub/file",
+			// filepath.Clean converts "C:/base" to "C:\base" on Windows
+			wantPath:  filepath.Clean("C:/base/sub/file"),
 		},
 	}
 
@@ -67,8 +70,10 @@ func TestLocalFSHostPath(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			fs := NewLocalFS(tt.root, vos.PermRO)
 			result := fs.hostPath(tt.vosPath)
-			if !strings.Contains(result, tt.wantContains) {
-				t.Errorf("hostPath(%q) = %q, want contains %q", tt.vosPath, result, tt.wantContains)
+			// Normalize both paths for comparison
+			wantNormalized := filepath.Clean(tt.wantPath)
+			if result != wantNormalized {
+				t.Errorf("hostPath(%q) = %q, want %q", tt.vosPath, result, wantNormalized)
 			}
 		})
 	}
