@@ -344,3 +344,7 @@ func (p *Provider) Client(config *llm.ProviderConfig) (llm.Client, error) {
 func (p *Provider) Validate(config *llm.ProviderConfig) error {
 	return Validate(config)
 }
+
+func init() {
+	llm.MustRegister(&Provider{})
+}
