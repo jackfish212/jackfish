@@ -11,6 +11,8 @@ import (
 	"jack-fish/llm"
 	"jack-fish/llm/providers/openai"
 	vos "jack-fish/vos"
+	// Import builtins to trigger auto-registration with vos.New()
+	_ "jack-fish/vos/builtins"
 	"jack-fish/vos/mounts"
 )
 
@@ -40,6 +42,8 @@ func main() {
 	fmt.Println("正在初始化虚拟文件系统...")
 	v := setupDemoVOS()
 	shell := v.Shell()
+	// PATH 包含 /bin（系统命令）和 /tools（自定义工具），便于解析 ls、greet 等
+	shell.SetPath([]string{"/bin", "/tools"})
 	ctx := context.Background()
 
 	// 4. 创建工具定义
@@ -202,13 +206,13 @@ func loadConfig() (*llm.ProviderConfig, error) {
 func createVOSShellTool() llm.Tool {
 	return llm.Tool{
 		Name:        "shell",
-		Description: "Execute VOS shell commands to explore the virtual filesystem. Available commands: ls (list directory), read (read file), stat (file info), cd (change directory), pwd (print working directory), mount (show mount points), search (search files). You can also execute binaries in /bin.",
+		Description: "Execute VOS shell commands to explore the virtual filesystem. System commands (ls, read, cat, write, stat, search, mount) are in PATH. Custom tools (greet, echo, count, uppercase) are under /tools. Examples: ls /, read /docs/readme.md, /tools/greet Alice.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"command": map[string]any{
 					"type":        "string",
-					"description": "The shell command to execute. Examples: 'ls /', 'read /docs/readme.md', 'stat /bin/greet', '/bin/greet Alice', 'search .md'",
+					"description": "The shell command to execute. Examples: 'ls /', 'read /docs/readme.md', 'stat /tools/greet', 'greet Alice' or '/tools/greet Alice', 'search .md'",
 				},
 			},
 			"required": []string{"command"},
@@ -228,6 +232,7 @@ func executeVOSShellCommand(ctx context.Context, shell *vos.Shell, command strin
 // setupDemoVOS 创建一个包含示例内容的 VOS 实例
 func setupDemoVOS() *vos.VirtualOS {
 	v := vos.New()
+	// Builtins are automatically registered at /bin when builtins package is imported
 
 	// 1. 挂载文档目录（内存文件系统）
 	docs := mounts.NewMemFS(vos.PermRW)
@@ -458,7 +463,8 @@ Uptime: 15 days 3 hours
 		Usage:       "uppercase [text...] 或通过管道使用",
 	})
 
-	v.Mount("/bin", funcFS)
+	// 自定义工具挂载到 /tools，与 /bin 系统命令区分
+	v.Mount("/tools", funcFS)
 
 	// 4. 挂载系统信息目录
 	system := mounts.NewMemFS(vos.PermRO)

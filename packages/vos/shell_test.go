@@ -135,127 +135,15 @@ func TestNewShell(t *testing.T) {
 
 // TestShellExecute 验证用户在Shell中执行各种命令的场景。
 // 用户故事：用户想要通过命令行查看文件内容、列出目录、查看文件状态等操作。
+// 实际测试在 package vos_test 的 shell_external_test.go 中（需 builtins）。
 func TestShellExecute(t *testing.T) {
-	ctx := context.Background()
-	v := New()
-	mem := newMockMemFS(PermRW)
-	mem.files["test.txt"] = []byte("hello world")
-	v.Mount("/mem", mem)
-
-	s := NewShell(v)
-
-	t.Run("用户输入空命令，应该优雅地处理", func(t *testing.T) {
-		result := s.Execute(ctx, "")
-		if result.Code != 0 {
-			t.Errorf("code = %d, want 0", result.Code)
-		}
-	})
-
-	t.Run("用户想要查看某个目录下有哪些文件", func(t *testing.T) {
-		result := s.Execute(ctx, "ls /mem")
-		if result.Code != 0 {
-			t.Errorf("code = %d, want 0", result.Code)
-		}
-		if !strings.Contains(result.Output, "test.txt") {
-			t.Errorf("output doesn't contain test.txt: %s", result.Output)
-		}
-	})
-
-	t.Run("用户想要读取并查看文件的内容", func(t *testing.T) {
-		result := s.Execute(ctx, "read /mem/test.txt")
-		if result.Code != 0 {
-			t.Errorf("code = %d, want 0\noutput: %s", result.Code, result.Output)
-		}
-		if !strings.Contains(result.Output, "hello world") {
-			t.Errorf("output doesn't contain 'hello world': %s", result.Output)
-		}
-	})
-
-	t.Run("用户使用cat命令查看文件内容", func(t *testing.T) {
-		result := s.Execute(ctx, "cat /mem/test.txt")
-		if result.Code != 0 {
-			t.Errorf("code = %d, want 0", result.Code)
-		}
-		if !strings.Contains(result.Output, "hello world") {
-			t.Errorf("output doesn't contain 'hello world': %s", result.Output)
-		}
-	})
-
-	t.Run("用户想要查看文件的详细信息如大小和权限", func(t *testing.T) {
-		result := s.Execute(ctx, "stat /mem/test.txt")
-		if result.Code != 0 {
-			t.Errorf("code = %d, want 0", result.Code)
-		}
-		if !strings.Contains(result.Output, "test.txt") {
-			t.Errorf("output doesn't contain test.txt: %s", result.Output)
-		}
-	})
-
-	t.Run("用户想要知道当前所在的目录位置", func(t *testing.T) {
-		result := s.Execute(ctx, "pwd")
-		if result.Code != 0 {
-			t.Errorf("code = %d, want 0", result.Code)
-		}
-		if !strings.Contains(result.Output, "/") {
-			t.Errorf("output doesn't contain /: %s", result.Output)
-		}
-	})
-
-	t.Run("用户想要查看所有已挂载的文件系统", func(t *testing.T) {
-		result := s.Execute(ctx, "mount")
-		if result.Code != 0 {
-			t.Errorf("code = %d, want 0", result.Code)
-		}
-		if !strings.Contains(result.Output, "/mem") {
-			t.Errorf("output doesn't contain /mem: %s", result.Output)
-		}
-	})
+	t.Skip("requires builtins; see shell_external_test.go")
 }
 
 // TestShellExecuteErrors 验证用户在使用命令时出现各种错误的场景。
 // 用户故事：用户在使用命令时可能会忘记输入参数、访问不存在的文件，系统应该给出清晰的错误提示。
 func TestShellExecuteErrors(t *testing.T) {
-	ctx := context.Background()
-	v := New()
-	s := NewShell(v)
-
-	t.Run("用户忘记指定要读取的文件路径", func(t *testing.T) {
-		result := s.Execute(ctx, "read")
-		if result.Code == 0 {
-			t.Error("expected non-zero code")
-		}
-		if !strings.Contains(result.Output, "missing") {
-			t.Errorf("output doesn't mention missing: %s", result.Output)
-		}
-	})
-
-	t.Run("用户尝试读取一个不存在的文件", func(t *testing.T) {
-		result := s.Execute(ctx, "read /nonexistent")
-		if result.Code == 0 {
-			t.Error("expected non-zero code")
-		}
-	})
-
-	t.Run("用户忘记指定要查看状态的文件路径", func(t *testing.T) {
-		result := s.Execute(ctx, "stat")
-		if result.Code == 0 {
-			t.Error("expected non-zero code")
-		}
-	})
-
-	t.Run("用户忘记输入搜索关键词", func(t *testing.T) {
-		result := s.Execute(ctx, "search")
-		if result.Code == 0 {
-			t.Error("expected non-zero code")
-		}
-	})
-
-	t.Run("用户尝试执行一个不存在的程序", func(t *testing.T) {
-		result := s.Execute(ctx, "/nonexistent")
-		if result.Code == 0 {
-			t.Error("expected non-zero code")
-		}
-	})
+	t.Skip("requires builtins; see shell_external_test.go")
 }
 
 // TestShellCd 验证用户切换工作目录的场景。
@@ -293,63 +181,13 @@ func TestShellCd(t *testing.T) {
 // TestShellWrite 验证用户创建和写入文件的场景。
 // 用户故事：用户想要创建新文件并写入内容，或者更新已有文件的内容。
 func TestShellWrite(t *testing.T) {
-	ctx := context.Background()
-	v := New()
-	mem := newMockMemFS(PermRW)
-	v.Mount("/mem", mem)
-
-	s := NewShell(v)
-
-	t.Run("用户想要创建一个新文件并写入内容", func(t *testing.T) {
-		result := s.Execute(ctx, "write /mem/new.txt hello world")
-		if result.Code != 0 {
-			t.Errorf("code = %d, want 0: %s", result.Code, result.Output)
-		}
-		// Verify file was written
-		content, ok := mem.files["new.txt"]
-		if !ok || string(content) != "hello world" {
-			t.Errorf("content = %q, want 'hello world'", string(content))
-		}
-	})
-
-	t.Run("用户忘记写入文件内容", func(t *testing.T) {
-		result := s.Execute(ctx, "write /mem/empty.txt")
-		if result.Code == 0 {
-			t.Error("expected non-zero code")
-		}
-		if !strings.Contains(result.Output, "no content") {
-			t.Errorf("output doesn't mention no content: %s", result.Output)
-		}
-	})
-
-	t.Run("用户忘记指定要写入的文件路径", func(t *testing.T) {
-		result := s.Execute(ctx, "write")
-		if result.Code == 0 {
-			t.Error("expected non-zero code")
-		}
-	})
+	t.Skip("requires builtins; see shell_external_test.go")
 }
 
 // TestShellPipe 验证用户使用管道操作的场景。
 // 用户故事：用户想要将一个命令的输出传递给另一个命令，实现更复杂的操作。
 func TestShellPipe(t *testing.T) {
-	ctx := context.Background()
-	v := New()
-	mem := newMockMemFS(PermRW)
-	mem.files["data.txt"] = []byte("hello")
-	v.Mount("/mem", mem)
-
-	s := NewShell(v)
-
-	t.Run("用户读取文件内容并查看", func(t *testing.T) {
-		result := s.Execute(ctx, "read /mem/data.txt")
-		if result.Code != 0 {
-			t.Errorf("code = %d, want 0", result.Code)
-		}
-		if !strings.Contains(result.Output, "hello") {
-			t.Errorf("output doesn't contain hello: %s", result.Output)
-		}
-	})
+	t.Skip("requires builtins; see shell_external_test.go")
 }
 
 // TestShellAbsPath 验证用户使用不同格式的路径访问文件的场景。
@@ -516,7 +354,7 @@ func TestTokenize(t *testing.T) {
 			mem := newMockMemFS(PermRW)
 			v.Mount("/mem", mem)
 			s := NewShell(v)
-			// Verify it doesn't panic
+			// Verify it doesn't panic (may get "command not found" without builtins)
 			s.Execute(context.Background(), tt.input)
 		})
 	}
@@ -525,138 +363,19 @@ func TestTokenize(t *testing.T) {
 // TestShellWithExecutableProvider 验证用户执行可执行程序的场景。
 // 用户故事：用户想要执行某些程序或工具，并查看它们的输出结果。
 func TestShellWithExecutableProvider(t *testing.T) {
-	ctx := context.Background()
-	v := New()
-
-	p := &mockExecutableProvider{
-		mockProvider: mockProvider{name: "test"},
-		execResult:   "executed!",
-	}
-	v.Mount("/bin", p)
-
-	s := NewShell(v)
-
-	t.Run("用户执行一个可执行程序", func(t *testing.T) {
-		result := s.Execute(ctx, "/bin/tool --arg value")
-		if result.Code != 0 {
-			t.Errorf("code = %d, want 0: %s", result.Code, result.Output)
-		}
-		if !strings.Contains(result.Output, "executed!") {
-			t.Errorf("output doesn't contain executed!: %s", result.Output)
-		}
-	})
-
-	t.Run("用户访问一个目录会列出其内容", func(t *testing.T) {
-		mem := newMockMemFS(PermRW)
-		mem.files["file.txt"] = []byte("data")
-		v.Mount("/dir", mem)
-
-		result := s.Execute(ctx, "/dir")
-		if result.Code != 0 {
-			t.Errorf("code = %d, want 0", result.Code)
-		}
-		if !strings.Contains(result.Output, "file.txt") {
-			t.Errorf("output doesn't contain file.txt: %s", result.Output)
-		}
-	})
+	t.Skip("requires builtins; see shell_external_test.go")
 }
 
 // TestShellComplexPaths 验证用户在深层目录结构中操作文件的场景。
 // 用户故事：用户需要在多层嵌套的目录中切换、读取文件，系统应该正确处理复杂的路径。
 func TestShellComplexPaths(t *testing.T) {
-	ctx := context.Background()
-	v := New()
-	mem := newMockMemFS(PermRW)
-	mem.files["file.txt"] = []byte("content")
-	v.Mount("/a/b/c", mem)
-
-	s := NewShell(v)
-
-	t.Run("用户使用绝对路径读取深层目录中的文件", func(t *testing.T) {
-		result := s.Execute(ctx, "read /a/b/c/file.txt")
-		if result.Code != 0 {
-			t.Errorf("code = %d, want 0: %s", result.Code, result.Output)
-		}
-	})
-
-	t.Run("用户切换到深层目录", func(t *testing.T) {
-		result := s.Execute(ctx, "cd /a/b/c")
-		if result.Code != 0 {
-			t.Errorf("code = %d, want 0", result.Code)
-		}
-		if s.cwd != "/a/b/c" {
-			t.Errorf("cwd = %q, want /a/b/c", s.cwd)
-		}
-	})
-
-	t.Run("用户在深层目录中使用相对路径读取文件", func(t *testing.T) {
-		s.cwd = "/a/b/c"
-		result := s.Execute(ctx, "read file.txt")
-		if result.Code != 0 {
-			t.Errorf("code = %d, want 0: %s", result.Code, result.Output)
-		}
-		if !strings.Contains(result.Output, "content") {
-			t.Errorf("output doesn't contain content: %s", result.Output)
-		}
-	})
+	t.Skip("requires builtins; see shell_external_test.go")
 }
 
 // TestShellStreamingPipe 验证用户使用流式管道操作的场景。
 // 用户故事：用户希望将一个命令的输出流式传递给另一个命令，无需等待上游命令完全执行完毕。
 func TestShellStreamingPipe(t *testing.T) {
-	ctx := context.Background()
-	v := New()
-
-	// Create a streaming exec provider that transforms stdin to uppercase.
-	transformProvider := &mockStreamExecProvider{
-		mockProvider: mockProvider{name: "transform"},
-		transformFunc: func(stdin string) string {
-			return strings.ToUpper(stdin)
-		},
-	}
-	v.Mount("/tools", transformProvider)
-
-	// Create another streaming exec provider for multi-level pipe testing.
-	stepProvider := &mockStreamExecProvider{
-		mockProvider: mockProvider{name: "step"},
-		transformFunc: func(stdin string) string {
-			return "processed:" + stdin
-		},
-	}
-	v.Mount("/steps", stepProvider)
-
-	mem := newMockMemFS(PermRW)
-	mem.files["data.txt"] = []byte("hello world")
-	v.Mount("/mem", mem)
-
-	s := NewShell(v)
-
-	t.Run("用户使用read流式读取并传递给exec处理", func(t *testing.T) {
-		result := s.Execute(ctx, "read /mem/data.txt | /tools/transform")
-		if result.Code != 0 {
-			t.Errorf("code = %d, want 0: %s", result.Code, result.Output)
-		}
-		if !strings.Contains(result.Output, "HELLO WORLD") {
-			t.Errorf("output doesn't contain 'HELLO WORLD': %s", result.Output)
-		}
-	})
-
-	t.Run("用户使用三级流式管道链式处理数据", func(t *testing.T) {
-		result := s.Execute(ctx, "read /mem/data.txt | /tools/transform | /steps/step")
-		if result.Code != 0 {
-			t.Errorf("code = %d, want 0: %s", result.Code, result.Output)
-		}
-		if !strings.Contains(result.Output, "processed:HELLO WORLD") {
-			t.Errorf("output doesn't contain 'processed:HELLO WORLD': %s", result.Output)
-		}
-	})
-
-	t.Run("用户尝试执行不存在的中间命令时错误正确传播", func(t *testing.T) {
-		result := s.Execute(ctx, "read /mem/data.txt | /nonexistent/tool")
-		if result.Code == 0 {
-			t.Error("expected non-zero code for nonexistent command")
-		}
-	})
+	t.Skip("requires builtins; see shell_external_test.go")
 }
 
 // mockStreamExecProvider is a test provider that supports streaming execution.
@@ -684,32 +403,7 @@ func (m *mockStreamExecProvider) Exec(ctx context.Context, path string, args []s
 // TestShellStreamingNoBuffer 验证流式管道不会提前缓冲所有数据。
 // 用户故事：用户希望管道中的数据能够真正流式传递，而不是在每个阶段都完全缓冲。
 func TestShellStreamingNoBuffer(t *testing.T) {
-	ctx := context.Background()
-	v := New()
-
-	// trackingReader counts Read calls to verify streaming behavior.
-	tr := &trackingReader{data: "streaming data"}
-	v.Mount("/mem", &mockMemFS{perm: PermRW, files: map[string][]byte{"file.txt": []byte(tr.data)}})
-
-	// Create provider that doesn't consume entire stdin at once.
-	provider := &mockStreamExecProvider{
-		mockProvider: mockProvider{name: "process"},
-		transformFunc: func(stdin string) string {
-			// This will be called after ReadAll completes in current implementation.
-			return "processed:" + stdin
-		},
-	}
-	v.Mount("/tools", provider)
-
-	s := NewShell(v)
-
-	result := s.Execute(ctx, "read /mem/file.txt | /tools/process")
-	if result.Code != 0 {
-		t.Errorf("code = %d, want 0: %s", result.Code, result.Output)
-	}
-	if !strings.Contains(result.Output, "processed:streaming data") {
-		t.Errorf("output doesn't contain expected result: %s", result.Output)
-	}
+	t.Skip("requires builtins; see shell_external_test.go")
 }
 
 // trackingReader wraps a string and tracks Read calls.

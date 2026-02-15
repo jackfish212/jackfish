@@ -22,16 +22,21 @@ var (
 // Returns the output string and an error.
 type Func func(ctx context.Context, args []string, stdin string) (string, error)
 
+// ExecFunc is the streaming variant of Func, matching the VOS Executable interface.
+// Use this when the function needs streaming stdin/stdout (e.g., read, write).
+type ExecFunc func(ctx context.Context, args []string, stdin io.Reader) (io.ReadCloser, error)
+
 // FuncMeta contains metadata about a registered function.
 type FuncMeta struct {
 	Description string // Short description of what the function does
 	Usage       string // Usage string (e.g., "command [--flag] <arg>")
 }
 
-// FuncEntry represents a registered function with its metadata.
+// funcEntry holds either a simple Func or a streaming ExecFunc (mutually exclusive).
 type funcEntry struct {
-	fn   Func
-	meta FuncMeta
+	fn     Func     // simple: string in, string out
+	execFn ExecFunc // streaming: io.Reader in, io.ReadCloser out
+	meta   FuncMeta
 }
 
 // FuncFS is a Provider that allows registering Go functions as executable binaries.
@@ -64,6 +69,14 @@ func (fs *FuncFS) RegisterFunc(name string, fn Func, meta FuncMeta) {
 	fs.mu.Lock()
 	defer fs.mu.Unlock()
 	fs.funcs[name] = &funcEntry{fn: fn, meta: meta}
+}
+
+// RegisterExecFunc registers a streaming function as an executable binary.
+// Use this for commands that need streaming stdin/stdout (e.g., read, write).
+func (fs *FuncFS) RegisterExecFunc(name string, fn ExecFunc, meta FuncMeta) {
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	fs.funcs[name] = &funcEntry{execFn: fn, meta: meta}
 }
 
 // UnregisterFunc removes a registered function.
@@ -187,7 +200,12 @@ func (fs *FuncFS) Exec(ctx context.Context, path string, args []string, stdin io
 		return nil, fmt.Errorf("%w: %s", vos.ErrNotExecutable, path)
 	}
 
-	// Read stdin if provided
+	// Prefer streaming ExecFunc if registered
+	if entry.execFn != nil {
+		return entry.execFn(ctx, args, stdin)
+	}
+
+	// Fallback to simple Func (buffer stdin)
 	var stdinStr string
 	if stdin != nil {
 		data, err := io.ReadAll(stdin)
@@ -196,10 +214,8 @@ func (fs *FuncFS) Exec(ctx context.Context, path string, args []string, stdin io
 		}
 	}
 
-	// Call the function
 	output, err := entry.fn(ctx, args, stdinStr)
 	if err != nil {
-		// Return error as output for CLI display
 		return io.NopCloser(strings.NewReader(fmt.Sprintf("error: %v\n", err))), nil
 	}
 
