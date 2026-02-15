@@ -5,4 +5,5 @@ use (
 	./packages/llm
 	./packages/audit
 	./test/packages
+	./examples/llm-with-vos
 )

@@ -5,3 +5,6 @@
 .specstory
 .cursorignore
 .cursorindexingignore
+
+*.json
+bins

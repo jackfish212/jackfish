@@ -1,5 +1,9 @@
 package openai
 
+import (
+	"encoding/json"
+)
+
 // OpenAI API types for chat completions.
 
 // chatCompletionRequest represents an OpenAI chat completion request.
@@ -29,11 +33,78 @@ type openAITool struct {
 }
 
 // openAIFunction represents an OpenAI function.
+// Arguments can be either a map[string]any (OpenAI standard) or a JSON string (GLM format).
 type openAIFunction struct {
-	Name      string         `json:"name"`
-	Arguments map[string]any `json:"arguments,omitempty"`
+	Name       string         `json:"name"`
+	Arguments  map[string]any `json:"-"` // Custom unmarshal
 	Parameters map[string]any `json:"parameters,omitempty"`
-	Description string `json:"description,omitempty"`
+	Description string        `json:"description,omitempty"`
+}
+
+// UnmarshalJSON implements custom JSON unmarshaling for openAIFunction.
+// This handles both OpenAI standard format (arguments as object) and GLM format (arguments as string).
+func (f *openAIFunction) UnmarshalJSON(data []byte) error {
+	// Define the raw JSON structure
+	type Alias openAIFunction
+	aux := &struct {
+		Arguments interface{} `json:"arguments"`
+		*Alias
+	}{
+		Alias: (*Alias)(f),
+	}
+
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+
+	// Initialize Arguments if nil
+	if f.Arguments == nil {
+		f.Arguments = make(map[string]any)
+	}
+
+	// Handle arguments based on its type
+	switch v := aux.Arguments.(type) {
+	case map[string]any:
+		f.Arguments = v
+	case string:
+		// GLM returns arguments as a JSON string
+		if v == "" {
+			f.Arguments = make(map[string]any)
+		} else if err := json.Unmarshal([]byte(v), &f.Arguments); err != nil {
+			// If parsing fails, create an empty map
+			f.Arguments = make(map[string]any)
+		}
+	case nil:
+		f.Arguments = make(map[string]any)
+	default:
+		f.Arguments = make(map[string]any)
+	}
+
+	return nil
+}
+
+// MarshalJSON implements custom JSON marshaling for openAIFunction.
+// Marshals arguments as a JSON string (required by OpenAI/GLM API for tool calls).
+func (f *openAIFunction) MarshalJSON() ([]byte, error) {
+	type Alias openAIFunction
+
+	// Serialize Arguments as a JSON string (API requirement for tool calls)
+	var argsStr string
+	if len(f.Arguments) > 0 {
+		argsBytes, err := json.Marshal(f.Arguments)
+		if err != nil {
+			return nil, err
+		}
+		argsStr = string(argsBytes)
+	}
+
+	return json.Marshal(&struct {
+		Arguments string `json:"arguments,omitempty"`
+		*Alias
+	}{
+		Arguments: argsStr,
+		Alias:     (*Alias)(f),
+	})
 }
 
 // openAIToolCall represents an OpenAI tool call.
