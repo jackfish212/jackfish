@@ -321,3 +321,86 @@ func TestShellLsWithFlags(t *testing.T) {
 		})
 	}
 }
+
+// TestShellRedirection 验证用户使用输出重定向的场景。
+// 用户故事：用户希望将命令的输出重定向到文件中，支持覆盖(>)和追加(>>)两种模式。
+func TestShellRedirection(t *testing.T) {
+	ctx := context.Background()
+	v := vos.New()
+	mem := mounts.NewMemFS(vos.PermRW)
+	mem.AddFile("source.txt", []byte("hello world"), vos.PermRO)
+	if err := v.Mount("/mem", mem); err != nil {
+		t.Fatal(err)
+	}
+	s := v.Shell()
+
+	t.Run("用户使用>将输出重定向到文件（覆盖模式）", func(t *testing.T) {
+		result := s.Execute(ctx, "read /mem/source.txt > /mem/output.txt")
+		if result.Code != 0 {
+			t.Errorf("code = %d, want 0: %s", result.Code, result.Output)
+		}
+		// 验证文件内容
+		rc, err := v.Open(ctx, "/mem/output.txt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rc.Close()
+		data, _ := io.ReadAll(rc)
+		if string(data) != "hello world" {
+			t.Errorf("output file content = %q, want %q", string(data), "hello world")
+		}
+	})
+
+	t.Run("用户使用>>将输出追加到文件", func(t *testing.T) {
+		// 先创建一个文件
+		s.Execute(ctx, "write /mem/append.txt first")
+		// 追加内容
+		result := s.Execute(ctx, "read /mem/source.txt >> /mem/append.txt")
+		if result.Code != 0 {
+			t.Errorf("code = %d, want 0: %s", result.Code, result.Output)
+		}
+		// 验证文件内容
+		rc, err := v.Open(ctx, "/mem/append.txt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rc.Close()
+		data, _ := io.ReadAll(rc)
+		if string(data) != "firsthello world" {
+			t.Errorf("output file content = %q, want %q", string(data), "firsthello world")
+		}
+	})
+
+	t.Run("用户使用>重定向ls命令的输出", func(t *testing.T) {
+		result := s.Execute(ctx, "ls /mem > /mem/ls_out.txt")
+		if result.Code != 0 {
+			t.Errorf("code = %d, want 0: %s", result.Code, result.Output)
+		}
+		rc, err := v.Open(ctx, "/mem/ls_out.txt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rc.Close()
+		data, _ := io.ReadAll(rc)
+		if !strings.Contains(string(data), "source.txt") {
+			t.Errorf("ls output should contain source.txt: %s", string(data))
+		}
+	})
+
+	t.Run("用户使用相对路径重定向输出", func(t *testing.T) {
+		s.Execute(ctx, "cd /mem")
+		result := s.Execute(ctx, "read source.txt > relative_out.txt")
+		if result.Code != 0 {
+			t.Errorf("code = %d, want 0: %s", result.Code, result.Output)
+		}
+		rc, err := v.Open(ctx, "/mem/relative_out.txt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rc.Close()
+		data, _ := io.ReadAll(rc)
+		if string(data) != "hello world" {
+			t.Errorf("output file content = %q, want %q", string(data), "hello world")
+		}
+	})
+}

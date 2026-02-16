@@ -49,8 +49,8 @@ func New(config *llm.ProviderConfig) (*Client, error) {
 	}
 	return &Client{
 		apiKey:     config.APIKey,
-		baseURL:    config.GetBaseURL(),
-		httpClient: config.GetHTTPClient(),
+		baseURL:    llm.GetBaseURL(config),
+		httpClient: llm.GetHTTPClient(config),
 		version:    version,
 	}, nil
 }

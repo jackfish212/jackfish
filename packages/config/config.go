@@ -1,0 +1,298 @@
+package config
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+)
+
+// ProviderConfig LLM Provider 配置
+type ProviderConfig struct {
+	Provider   string         `json:"provider"`
+	APIKey     string         `json:"api_key"`
+	BaseURL    string         `json:"base_url,omitempty"`
+	HTTPClient *http.Client   `json:"-"`
+	Model      string         `json:"model,omitempty"`
+	Extra      map[string]any `json:"extra,omitempty"`
+}
+
+// ProviderConfigFromJSON 从 JSON 字符串解析配置
+func ProviderConfigFromJSON(jsonStr string) (*ProviderConfig, error) {
+	var cfg ProviderConfig
+	if err := json.Unmarshal([]byte(jsonStr), &cfg); err != nil {
+		return nil, err
+	}
+	return &cfg, nil
+}
+
+// NewProviderConfig 创建新的 ProviderConfig
+func NewProviderConfig(provider, apiKey string) *ProviderConfig {
+	return &ProviderConfig{
+		Provider: provider,
+		APIKey:   apiKey,
+	}
+}
+
+// WithModel 设置模型
+func (c *ProviderConfig) WithModel(model string) *ProviderConfig {
+	c.Model = model
+	return c
+}
+
+// WithBaseURL 设置 BaseURL
+func (c *ProviderConfig) WithBaseURL(url string) *ProviderConfig {
+	c.BaseURL = url
+	return c
+}
+
+// WithHTTPClient 设置 HTTP 客户端
+func (c *ProviderConfig) WithHTTPClient(client *http.Client) *ProviderConfig {
+	c.HTTPClient = client
+	return c
+}
+
+// Config JF 应用配置
+type Config struct {
+	Models   []ProtocolConfig    `json:"models"`   // 模型配置列表
+	Agents   []AgentConfig       `json:"agents"`   // Agent 配置列表
+	Channels map[string]string   `json:"channels"` // channel_id -> agent_name 映射
+	Feishu   FeishuConfig       `json:"feishu"`   // 飞书配置
+}
+
+// ProtocolConfig 协议配置
+type ProtocolConfig struct {
+	Provider string `json:"provider"`  // provider 名称
+	Protocol string `json:"protocol"`  // 协议类型: openai, anthropic
+	APIKey   string `json:"api_key"`  // API Key
+	BaseURL  string `json:"base_url"` // 自定义 Base URL（可选）
+	Model    string `json:"model"`    // 模型名称
+}
+
+// AgentConfig Agent 配置
+type AgentConfig struct {
+	Name         string `json:"name"`          // Agent 名称
+	Provider     string `json:"provider"`      // 使用的 provider 名称
+	SystemPrompt string `json:"system_prompt"` // System prompt
+	MaxTurns     int    `json:"max_turns"`    // 最大会话轮次
+}
+
+// FeishuConfig 飞书配置
+type FeishuConfig struct {
+	AppID             string `json:"app_id"`
+	AppSecret         string `json:"app_secret"`
+	VerificationToken string `json:"verification_token"`
+	EncryptKey        string `json:"encrypt_key"`
+}
+
+// DefaultConfig 返回默认配置
+func DefaultConfig() *Config {
+	return &Config{
+		Models:   []ProtocolConfig{},
+		Agents:   []AgentConfig{},
+		Channels: make(map[string]string),
+		Feishu:   FeishuConfig{},
+	}
+}
+
+// LoadConfig 加载配置文件
+func LoadConfig() (*Config, error) {
+	return LoadConfigFromPaths([]string{
+		".jf/config.json",
+		"./.jf/config.json",
+		"~/.jf/config.json",
+		filepath.Join(os.Getenv("HOME"), ".jf", "config.json"),
+	})
+}
+
+// LoadConfigFromPaths 从指定路径列表加载配置
+func LoadConfigFromPaths(paths []string) (*Config, error) {
+	var configData []byte
+	var configPath string
+	var err error
+
+	for _, p := range paths {
+		// 处理 ~ 路径
+		p = strings.ReplaceAll(p, "~", os.Getenv("HOME"))
+		configData, err = os.ReadFile(p)
+		if err == nil {
+			configPath = p
+			break
+		}
+	}
+
+	if err != nil {
+		// 配置文件不存在，返回默认配置
+		cfg := DefaultConfig()
+		// 设置默认 Agent MaxTurns 为 20
+		for i := range cfg.Agents {
+			if cfg.Agents[i].MaxTurns == 0 {
+				cfg.Agents[i].MaxTurns = 20
+			}
+		}
+		return cfg, nil
+	}
+
+	var cfg Config
+
+	// 根据文件扩展名判断格式
+	ext := strings.ToLower(filepath.Ext(configPath))
+	if ext == ".yaml" || ext == ".yml" {
+		if err := yaml.Unmarshal(configData, &cfg); err != nil {
+			return nil, fmt.Errorf("解析 YAML 配置文件失败: %w", err)
+		}
+	} else {
+		// 默认为 JSON
+		if err := json.Unmarshal(configData, &cfg); err != nil {
+			return nil, fmt.Errorf("解析 JSON 配置文件失败: %w", err)
+		}
+	}
+
+	// 确保 Channels 初始化
+	if cfg.Channels == nil {
+		cfg.Channels = make(map[string]string)
+	}
+
+	// 为未设置 MaxTurns 的 Agent 设置默认值 20
+	hasChanges := false
+	for i := range cfg.Agents {
+		if cfg.Agents[i].MaxTurns == 0 {
+			cfg.Agents[i].MaxTurns = 20
+			hasChanges = true
+		}
+	}
+
+	// 如果有默认值被设置，保存配置文件
+	if hasChanges {
+		if err := SaveConfig(&cfg); err != nil {
+			// 保存失败不影响使用，只打印警告
+			fmt.Printf("警告: 保存默认 MaxTurns 失败: %v\n", err)
+		}
+	}
+
+	return &cfg, nil
+}
+
+// SaveConfig 保存配置到文件
+func SaveConfig(cfg *Config) error {
+	return SaveConfigToPath(cfg, ".jf/config.json")
+}
+
+// SaveConfigToPath 保存配置到指定路径
+func SaveConfigToPath(cfg *Config, path string) error {
+	// 确保配置目录存在
+	configDir := filepath.Dir(path)
+	if configDir != "." {
+		if err := os.MkdirAll(configDir, 0755); err != nil {
+			return fmt.Errorf("创建配置目录失败: %w", err)
+		}
+	}
+
+	var data []byte
+	var err error
+
+	// 根据文件扩展名判断格式
+	ext := strings.ToLower(filepath.Ext(path))
+	if ext == ".yaml" || ext == ".yml" {
+		data, err = yaml.Marshal(cfg)
+		if err != nil {
+			return fmt.Errorf("序列化 YAML 配置失败: %w", err)
+		}
+	} else {
+		// 默认为 JSON
+		data, err = json.MarshalIndent(cfg, "", "  ")
+		if err != nil {
+			return fmt.Errorf("序列化 JSON 配置失败: %w", err)
+		}
+	}
+
+	if err := os.WriteFile(path, data, 0644); err != nil {
+		return fmt.Errorf("保存配置文件失败: %w", err)
+	}
+
+	return nil
+}
+
+// HasModels 检查是否有模型配置
+func (c *Config) HasModels() bool {
+	return len(c.Models) > 0
+}
+
+// GetProtocol 根据名称获取协议配置
+func (c *Config) GetProtocol(name string) *ProtocolConfig {
+	for i := range c.Models {
+		if c.Models[i].Provider == name {
+			return &c.Models[i]
+		}
+	}
+	return nil
+}
+
+// GetDefaultModel 获取默认模型（第一个）
+func (c *Config) GetDefaultModel() *ProtocolConfig {
+	if len(c.Models) > 0 {
+		return &c.Models[0]
+	}
+	return nil
+}
+
+// GetAgent 根据名称获取 Agent 配置
+func (c *Config) GetAgent(name string) *AgentConfig {
+	for i := range c.Agents {
+		if c.Agents[i].Name == name {
+			return &c.Agents[i]
+		}
+	}
+	return nil
+}
+
+// GetDefaultAgent 获取默认 Agent
+func (c *Config) GetDefaultAgent() *AgentConfig {
+	if len(c.Agents) > 0 {
+		return &c.Agents[0]
+	}
+	return nil
+}
+
+// AddProtocol 添加协议配置
+func (c *Config) AddProtocol(protocol ProtocolConfig) {
+	// 检查是否已存在
+	for i := range c.Models {
+		if c.Models[i].Provider == protocol.Provider {
+			c.Models[i] = protocol
+			return
+		}
+	}
+	c.Models = append(c.Models, protocol)
+}
+
+// AddAgent 添加 Agent 配置
+func (c *Config) AddAgent(agent AgentConfig) {
+	for i := range c.Agents {
+		if c.Agents[i].Name == agent.Name {
+			c.Agents[i] = agent
+			return
+		}
+	}
+	c.Agents = append(c.Agents, agent)
+}
+
+// BindChannel 绑定 channel 到 agent
+func (c *Config) BindChannel(channelID, agentName string) {
+	if c.Channels == nil {
+		c.Channels = make(map[string]string)
+	}
+	c.Channels[channelID] = agentName
+}
+
+// GetChannelAgent 获取 channel 绑定的 agent 名称
+func (c *Config) GetChannelAgent(channelID string) string {
+	if c.Channels == nil {
+		return ""
+	}
+	return c.Channels[channelID]
+}

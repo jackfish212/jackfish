@@ -1,7 +1,7 @@
 package llm
 
 import (
-	"encoding/json"
+	"jack-fish/config"
 	"net/http"
 	"sync"
 )
@@ -16,51 +16,18 @@ const (
 	DefaultAnthropicBaseURL = "https://api.anthropic.com/v1"
 )
 
-type ProviderConfig struct {
-	Provider   string          `json:"provider"`
-	APIKey     string          `json:"api_key"`
-	BaseURL    string          `json:"base_url,omitempty"`
-	HTTPClient *http.Client     `json:"-"`
-	Model       string          `json:"model,omitempty"`
-	Extra       map[string]any    `json:"extra,omitempty"`
-}
+// ProviderConfig 是 config.ProviderConfig 的别名，用于向后兼容
+type ProviderConfig = config.ProviderConfig
 
 func ProviderConfigFromJSON(jsonStr string) (*ProviderConfig, error) {
-	var cfg ProviderConfig
-	if err := json.Unmarshal([]byte(jsonStr), &cfg); err != nil {
-		return nil, err
-	}
-	return &cfg, nil
+	return config.ProviderConfigFromJSON(jsonStr)
 }
 
 func NewProviderConfig(provider, apiKey string) *ProviderConfig {
-	return &ProviderConfig{
-		Provider: provider,
-		APIKey:   apiKey,
-	}
+	return config.NewProviderConfig(provider, apiKey)
 }
 
-func (c *ProviderConfig) WithModel(model string) *ProviderConfig {
-	c.Model = model
-	return c
-}
-
-func (c *ProviderConfig) WithBaseURL(url string) *ProviderConfig {
-	c.BaseURL = url
-	return c
-}
-
-func (c *ProviderConfig) WithHTTPClient(client *http.Client) *ProviderConfig {
-	c.HTTPClient = client
-	return c
-}
-
-func (c *ProviderConfig) WithExtra(extra map[string]any) *ProviderConfig {
-	c.Extra = extra
-	return c
-}
-
-func (c *ProviderConfig) GetBaseURL() string {
+func GetBaseURL(c *ProviderConfig) string {
 	if c.BaseURL != "" {
 		return c.BaseURL
 	}
@@ -74,7 +41,7 @@ func (c *ProviderConfig) GetBaseURL() string {
 	}
 }
 
-func (c *ProviderConfig) GetHTTPClient() *http.Client {
+func GetHTTPClient(c *ProviderConfig) *http.Client {
 	if c.HTTPClient != nil {
 		return c.HTTPClient
 	}

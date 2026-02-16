@@ -102,7 +102,8 @@ type ExecResult struct {
 	Code   int
 }
 
-// Execute parses and runs a command line, supporting pipes (cmd1 | cmd2).
+// Execute parses and runs a command line, supporting pipes (cmd1 | cmd2)
+// and output redirection (cmd > file, cmd >> file).
 func (s *Shell) Execute(ctx context.Context, cmdLine string) *ExecResult {
 	cmdLine = strings.TrimSpace(cmdLine)
 	if cmdLine == "" {
@@ -117,7 +118,9 @@ func (s *Shell) Execute(ctx context.Context, cmdLine string) *ExecResult {
 		if seg == "" {
 			return &ExecResult{}
 		}
-		return s.executeSingle(ctx, seg, nil)
+		// Parse redirection from the single segment.
+		redir, cmdPart := parseRedirection(seg)
+		return s.executeSingle(ctx, strings.TrimSpace(cmdPart), nil, redir)
 	}
 
 	// Multi-segment pipe: stream intermediate segments, buffer only the final segment.
@@ -135,14 +138,18 @@ func (s *Shell) Execute(ctx context.Context, cmdLine string) *ExecResult {
 			continue
 		}
 
+		// Parse redirection from each segment.
+		redir, cmdPart := parseRedirection(seg)
+		cmdPart = strings.TrimSpace(cmdPart)
+
 		isLast := i == len(segments)-1
 		if isLast {
-			// Final segment: collect as ExecResult.
-			return s.executeSingle(ctx, seg, pipeInput)
+			// Final segment: collect as ExecResult with redirection.
+			return s.executeSingle(ctx, cmdPart, pipeInput, redir)
 		}
 
 		// Intermediate segment: stream output to next segment.
-		rc, errResult := s.executeSingleStream(ctx, seg, pipeInput)
+		rc, errResult := s.executeSingleStream(ctx, cmdPart, pipeInput)
 		if errResult != nil {
 			return errResult
 		}
@@ -199,13 +206,15 @@ func (s *Shell) executeSingleStream(ctx context.Context, cmdLine string, stdin i
 }
 
 // executeSingle runs a single command (no pipes).
-func (s *Shell) executeSingle(ctx context.Context, cmdLine string, stdin io.Reader) *ExecResult {
+// If redir is not nil, command output is written to the specified file.
+func (s *Shell) executeSingle(ctx context.Context, cmdLine string, stdin io.Reader, redir *redirection) *ExecResult {
 	args := tokenize(cmdLine)
 	if len(args) == 0 {
 		return &ExecResult{}
 	}
 	cmd := args[0]
-	cmdArgs := args[1:]
+	// Filter out redirection tokens from args (>, >>, and redirect target).
+	cmdArgs := filterRedirectionArgs(args[1:])
 
 	switch cmd {
 	case "cd":
@@ -233,7 +242,11 @@ func (s *Shell) executeSingle(ctx context.Context, cmdLine string, stdin io.Read
 		defer rc.Close()
 		var buf bytes.Buffer
 		io.Copy(&buf, rc)
-		return &ExecResult{Output: buf.String()}
+		output := buf.String()
+		if redir != nil {
+			return s.writeOutput(ctx, redir, output)
+		}
+		return &ExecResult{Output: output}
 	}
 
 	ctx = WithEnv(ctx, map[string]string{"CWD": s.Env.Get("CWD")})
@@ -244,7 +257,36 @@ func (s *Shell) executeSingle(ctx context.Context, cmdLine string, stdin io.Read
 	defer rc.Close()
 	var buf bytes.Buffer
 	io.Copy(&buf, rc)
-	return &ExecResult{Output: buf.String()}
+	output := buf.String()
+	if redir != nil {
+		return s.writeOutput(ctx, redir, output)
+	}
+	return &ExecResult{Output: output}
+}
+
+// writeOutput writes command output to a file according to redirection spec.
+func (s *Shell) writeOutput(ctx context.Context, redir *redirection, output string) *ExecResult {
+	targetPath := s.absPath(redir.path)
+
+	var r io.Reader
+	if redir.append {
+		// Read existing content and append
+		if rc, err := s.vos.Open(ctx, targetPath); err == nil {
+			defer rc.Close()
+			existing, _ := io.ReadAll(rc)
+			r = strings.NewReader(string(existing) + output)
+		} else {
+			// File doesn't exist, create new
+			r = strings.NewReader(output)
+		}
+	} else {
+		r = strings.NewReader(output)
+	}
+
+	if err := s.vos.Write(ctx, targetPath, r); err != nil {
+		return &ExecResult{Output: fmt.Sprintf("%s: %v\n", targetPath, err), Code: 1}
+	}
+	return &ExecResult{}
 }
 
 // -----------------------------------------------------------------------
@@ -305,6 +347,68 @@ func splitPipe(s string) []string {
 		segments = append(segments, current.String())
 	}
 	return segments
+}
+
+// redirection holds output redirection info.
+type redirection struct {
+	path    string
+	append  bool
+}
+
+// filterRedirectionArgs removes redirection tokens (>, >>) and their targets from args.
+func filterRedirectionArgs(args []string) []string {
+	var result []string
+	for i := 0; i < len(args); i++ {
+		if args[i] == ">" || args[i] == ">>" {
+			// Skip the redirection operator and its target (next arg).
+			i++ // skip target
+			continue
+		}
+		result = append(result, args[i])
+	}
+	return result
+}
+
+// parseRedirection parses output redirection (>, >>) from command line.
+// Returns (redirection info, remaining command line).
+func parseRedirection(s string) (*redirection, string) {
+	var redir redirection
+	var inSingle, inDouble bool
+
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		switch {
+		case ch == '\'' && !inDouble:
+			inSingle = !inSingle
+		case ch == '"' && !inSingle:
+			inDouble = !inDouble
+		case ch == '>' && !inSingle && !inDouble:
+			// Check for >> (append) or > (overwrite)
+			if i+1 < len(s) && s[i+1] == '>' {
+				redir.append = true
+				i++ // skip second >
+			}
+			// Get the file path after > or >>
+			i++
+			// Skip whitespace
+			for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+				i++
+			}
+			if i >= len(s) {
+				return nil, s[:i]
+			}
+			// Extract file path (until whitespace or end)
+			start := i
+			for i < len(s) && s[i] != ' ' && s[i] != '\t' {
+				i++
+			}
+			redir.path = s[start:i]
+			// Return command part and redirect info
+			cmdPart := strings.TrimSpace(s[:start])
+			return &redir, cmdPart
+		}
+	}
+	return nil, s
 }
 
 // tokenize splits a command line into tokens, respecting single and double

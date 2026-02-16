@@ -12,6 +12,7 @@ import (
 	"syscall"
 
 	"jack-fish/channels"
+	"jack-fish/config"
 	_ "jack-fish/vos/builtins"
 )
 
@@ -32,24 +33,24 @@ func main() {
 	fmt.Println()
 
 	// 加载配置
-	config, err := LoadConfig()
+	cfg, err := config.LoadConfig()
 	if err != nil {
 		log.Printf("[Warning] Failed to load config: %v", err)
-		config = DefaultConfig()
+		cfg = config.DefaultConfig()
 	}
 
 	// 检查是否有协议配置
-	if !config.HasModels() {
+	if !cfg.HasModels() {
 		fmt.Println("【首次启动】未找到协议配置，进入交互式配置...")
 		reader := bufio.NewReader(os.Stdin)
-		config, err = InteractiveConfig(config, reader)
+		cfg, err = InteractiveConfig(cfg, reader)
 		if err != nil {
 			log.Fatalf("交互式配置失败: %v", err)
 		}
 	}
 
 	// 读取飞书配置（命令行 flag > 环境变量 > 配置文件）
-	feishuConfig := getFeishuConfig(config)
+	feishuConfig := getFeishuConfig(cfg)
 
 	// 创建飞书客户端
 	client, err := channels.NewFeishuClient(
@@ -72,8 +73,8 @@ func main() {
 	agentMgr := NewAgentManager()
 
 	// 从配置创建 Agent
-	for _, agentConfig := range config.Agents {
-		protocolConfig := config.GetProtocol(agentConfig.Provider)
+	for _, agentConfig := range cfg.Agents {
+		protocolConfig := cfg.GetProtocol(agentConfig.Provider)
 		if protocolConfig == nil {
 			log.Printf("[Warning] Protocol not found for agent %s: %s", agentConfig.Name, agentConfig.Provider)
 			continue
@@ -93,7 +94,7 @@ func main() {
 
 	// 如果没有 Agent，创建默认 Agent
 	if len(agentMgr.ListAgents()) == 0 {
-		defaultModel := config.GetDefaultModel()
+		defaultModel := cfg.GetDefaultModel()
 		if defaultModel != nil {
 			client, err := providerMgr.CreateClient(defaultModel)
 			if err == nil {
@@ -103,22 +104,22 @@ func main() {
 				log.Printf("[Info] Created default agent: main (provider: %s)", defaultModel.Provider)
 
 				// 保存配置
-				config.AddAgent(AgentConfig{
+				cfg.AddAgent(config.AgentConfig{
 					Name:         "main",
 					Provider:     defaultModel.Provider,
 					SystemPrompt: "你是一个智能助手。",
 					MaxTurns:     20,
 				})
-				SaveConfig(config)
+				config.SaveConfig(cfg)
 			}
 		}
 	}
 
 	// 初始化 channel -> agent 映射
-	agentMgr.SetChannelAgentsFromConfig(config.Channels)
+	agentMgr.SetChannelAgentsFromConfig(cfg.Channels)
 
 	// 创建 Shell 命令封装
-	shellCmds := NewShellCommands(v, agentMgr, providerMgr, config)
+	shellCmds := NewShellCommands(v, agentMgr, providerMgr, cfg)
 
 	// 创建消息路由器
 	router := NewMessageRouter(agentMgr, shellCmds, client)
@@ -139,29 +140,29 @@ func main() {
 }
 
 // getFeishuConfig 获取飞书配置
-func getFeishuConfig(config *Config) FeishuConfig {
+func getFeishuConfig(cfg *config.Config) config.FeishuConfig {
 	// 命令行 flag 优先
 	if *appID != "" {
-		return FeishuConfig{
-			AppID:            *appID,
-			AppSecret:        *appSecret,
+		return config.FeishuConfig{
+			AppID:             *appID,
+			AppSecret:         *appSecret,
 			VerificationToken: *verificationToken,
-			EncryptKey:       *encryptKey,
+			EncryptKey:        *encryptKey,
 		}
 	}
 
 	// 环境变量
 	if os.Getenv("FEISHU_APP_ID") != "" {
-		return FeishuConfig{
-			AppID:            os.Getenv("FEISHU_APP_ID"),
-			AppSecret:        os.Getenv("FEISHU_APP_SECRET"),
+		return config.FeishuConfig{
+			AppID:             os.Getenv("FEISHU_APP_ID"),
+			AppSecret:         os.Getenv("FEISHU_APP_SECRET"),
 			VerificationToken: os.Getenv("FEISHU_VERIFY_TOKEN"),
-			EncryptKey:       os.Getenv("FEISHU_ENCRYPT_KEY"),
+			EncryptKey:        os.Getenv("FEISHU_ENCRYPT_KEY"),
 		}
 	}
 
 	// 使用配置文件
-	return config.Feishu
+	return cfg.Feishu
 }
 
 // runInteractiveMode 运行交互模式

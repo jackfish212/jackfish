@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"jack-fish/config"
 	vos "jack-fish/vos"
 	"jack-fish/vos/mounts"
 )
@@ -30,17 +31,17 @@ type ShellCommands struct {
 	v           *vos.VirtualOS
 	agentMgr    *AgentManager
 	providerMgr *ProviderManager
-	config      *Config
+	cfg         *config.Config
 	sbin        *mounts.FuncFS // /sbin 目录，包含管理命令
 }
 
 // NewShellCommands 创建 Shell 命令封装
-func NewShellCommands(v *vos.VirtualOS, agentMgr *AgentManager, providerMgr *ProviderManager, config *Config) *ShellCommands {
+func NewShellCommands(v *vos.VirtualOS, agentMgr *AgentManager, providerMgr *ProviderManager, cfg *config.Config) *ShellCommands {
 	sc := &ShellCommands{
 		v:           v,
 		agentMgr:    agentMgr,
 		providerMgr: providerMgr,
-		config:      config,
+		cfg:         cfg,
 	}
 
 	// 创建 /sbin 目录并注册管理命令
@@ -168,7 +169,7 @@ func (sc *ShellCommands) executeVOSCommand(ctx context.Context, command string) 
 func (sc *ShellCommands) listModelsCmd(ctx context.Context, args []string, stdin string) (string, error) {
 	var sb strings.Builder
 	sb.WriteString("可用模型:\n")
-	for _, model := range sc.config.Models {
+	for _, model := range sc.cfg.Models {
 		sb.WriteString(fmt.Sprintf("  - %s (%s/%s)\n", model.Provider, model.Protocol, model.Model))
 	}
 	return sb.String(), nil
@@ -191,7 +192,7 @@ func (sc *ShellCommands) switchModelCmd(ctx context.Context, args []string, stdi
 	}
 
 	providerName := args[0]
-	protocolConfig := sc.config.GetProtocol(providerName)
+	protocolConfig := sc.cfg.GetProtocol(providerName)
 	if protocolConfig == nil {
 		return fmt.Sprintf("协议不存在: %s", providerName), nil
 	}
@@ -236,7 +237,7 @@ func (sc *ShellCommands) createAgentCmd(ctx context.Context, args []string, stdi
 	providerName := args[1]
 
 	// 检查协议是否存在
-	protocolConfig := sc.config.GetProtocol(providerName)
+	protocolConfig := sc.cfg.GetProtocol(providerName)
 	if protocolConfig == nil {
 		return fmt.Sprintf("协议不存在: %s", providerName), nil
 	}
@@ -255,13 +256,13 @@ func (sc *ShellCommands) createAgentCmd(ctx context.Context, args []string, stdi
 	sc.agentMgr.RegisterAgent(agent)
 
 	// 保存配置
-	sc.config.AddAgent(AgentConfig{
+	sc.cfg.AddAgent(config.AgentConfig{
 		Name:         name,
 		Provider:     providerName,
 		SystemPrompt: "你是一个智能助手。",
 		MaxTurns:     20,
 	})
-	SaveConfig(sc.config)
+	config.SaveConfig(sc.cfg)
 
 	return fmt.Sprintf("已创建 Agent: %s (provider: %s)", name, providerName), nil
 }
@@ -283,8 +284,8 @@ func (sc *ShellCommands) bindChannelCmd(ctx context.Context, args []string, stdi
 
 	// 绑定
 	sc.agentMgr.BindChannel(channelID, agentName)
-	sc.config.BindChannel(channelID, agentName)
-	SaveConfig(sc.config)
+	sc.cfg.BindChannel(channelID, agentName)
+	config.SaveConfig(sc.cfg)
 
 	return fmt.Sprintf("已将 Channel %s 绑定到 Agent: %s", channelID, agentName), nil
 }

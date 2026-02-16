@@ -1,6 +1,7 @@
 package main
 
 import (
+	"jack-fish/config"
 	"jack-fish/llm"
 	// 导入 provider 包以触发自动注册
 	_ "jack-fish/llm/providers/openai"
@@ -20,7 +21,7 @@ func NewProviderManager() *ProviderManager {
 }
 
 // CreateClient 为指定协议创建 LLM 客户端
-func (pm *ProviderManager) CreateClient(protocolConfig *ProtocolConfig) (llm.Client, error) {
+func (pm *ProviderManager) CreateClient(protocolConfig *config.ProtocolConfig) (llm.Client, error) {
 	// 检查缓存
 	if client, ok := pm.clients[protocolConfig.Provider]; ok {
 		return client, nil
