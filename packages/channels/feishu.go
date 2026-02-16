@@ -152,7 +152,7 @@ func (c *FeishuClient) Send(ctx context.Context, receiveID, receiveIDType, msgTy
 	}
 
 	if content == "" {
-		return fmt.Errorf("content is required")
+		content = "[empty]"
 	}
 
 	// 构建 content JSON 字符串
