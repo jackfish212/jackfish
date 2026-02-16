@@ -16,7 +16,7 @@ type ShellEnv struct {
 
 // NewShellEnv creates a new ShellEnv with default PATH and CWD.
 func NewShellEnv() *ShellEnv {
-	return &ShellEnv{data: map[string]string{"PATH": "/bin", "CWD": "/"}}
+	return &ShellEnv{data: map[string]string{"PATH": "/bin", "PWD": "/"}}
 }
 
 // Get returns the value of an environment variable.
@@ -46,7 +46,7 @@ func (e *ShellEnv) Set(key, value string) {
 //
 // Other commands (e.g. ls, read, cat, write, stat, search, grep, mount)
 // are looked up in Shell.Env.Get("PATH") (default "/bin") and executed via VOS.Exec.
-// Commands receive CWD via context (Env(ctx, "CWD")) and handle -h/--help themselves.
+// Commands receive CWD via context (Env(ctx, "PWD")) and handle -h/--help themselves.
 //
 // Any other first token is resolved via PATH (Shell.Env.Get("PATH")) and executed.
 // If the resolved path is a directory, it is listed (ls). Pipes are supported.
@@ -68,12 +68,12 @@ func NewShell(v *VirtualOS) *Shell {
 
 // Cwd returns the current working directory (for tests and introspection).
 func (s *Shell) Cwd() string {
-	return s.Env.Get("CWD")
+	return s.Env.Get("PWD")
 }
 
 // setCwd sets the current working directory.
 func (s *Shell) setCwd(path string) {
-	s.Env.Set("CWD", path)
+	s.Env.Set("PWD", path)
 }
 
 // resolveCommand resolves a bare command name to a VOS path.
@@ -106,23 +106,36 @@ type ExecResult struct {
 	Code   int
 }
 
-// Execute parses and runs a command line, supporting pipes (cmd1 | cmd2)
-// and output redirection (cmd > file, cmd >> file).
+// Execute parses and runs a command line, supporting:
+//   - Pipes: cmd1 | cmd2
+//   - Logical AND: cmd1 && cmd2 (run cmd2 only if cmd1 succeeds)
+//   - Logical OR: cmd1 || cmd2 (run cmd2 only if cmd1 fails)
+//   - Command group: { cmd1; cmd2 } (run commands in sequence, share redirection)
+//   - Output redirection: cmd > file, cmd >> file
 // Also supports $VAR and ${VAR} environment variable expansion.
+// Environment variables are expanded dynamically for each command execution.
 func (s *Shell) Execute(ctx context.Context, cmdLine string) *ExecResult {
 	cmdLine = strings.TrimSpace(cmdLine)
 	if cmdLine == "" {
 		return &ExecResult{}
 	}
 
-	// Expand environment variables before parsing
-	cmdLine = s.expandEnvVars(cmdLine)
+	// Handle command groups { cmd1; cmd2 }
+	if strings.HasPrefix(cmdLine, "{") && strings.Contains(cmdLine, "}") {
+		return s.executeCommandGroup(ctx, cmdLine)
+	}
 
-	segments := splitPipe(cmdLine)
+	// Handle && and || operators (they have lower precedence than |)
+	logicalSegs := splitLogicalOps(cmdLine)
+	if len(logicalSegs) > 1 {
+		return s.executeLogicalOps(ctx, logicalSegs)
+	}
+
+	pipeSegs := splitPipe(cmdLine)
 
 	// Single command: direct execution (preserve existing behavior).
-	if len(segments) == 1 {
-		seg := strings.TrimSpace(segments[0])
+	if len(pipeSegs) == 1 {
+		seg := strings.TrimSpace(pipeSegs[0])
 		if seg == "" {
 			return &ExecResult{}
 		}
@@ -140,7 +153,7 @@ func (s *Shell) Execute(ctx context.Context, cmdLine string) *ExecResult {
 		}
 	}()
 
-	for i, seg := range segments {
+	for i, seg := range pipeSegs {
 		seg = strings.TrimSpace(seg)
 		if seg == "" {
 			continue
@@ -150,7 +163,7 @@ func (s *Shell) Execute(ctx context.Context, cmdLine string) *ExecResult {
 		redir, cmdPart := parseRedirection(seg)
 		cmdPart = strings.TrimSpace(cmdPart)
 
-		isLast := i == len(segments)-1
+		isLast := i == len(pipeSegs)-1
 		if isLast {
 			// Final segment: collect as ExecResult with redirection.
 			return s.executeSingle(ctx, cmdPart, pipeInput, redir)
@@ -171,6 +184,9 @@ func (s *Shell) Execute(ctx context.Context, cmdLine string) *ExecResult {
 // executeSingleStream runs a single command and returns streaming output.
 // Success returns (io.ReadCloser, nil); failure returns (nil, *ExecResult).
 func (s *Shell) executeSingleStream(ctx context.Context, cmdLine string, stdin io.Reader) (io.ReadCloser, *ExecResult) {
+	// Expand environment variables for each command execution
+	cmdLine = s.expandEnvVars(cmdLine)
+
 	args := tokenize(cmdLine)
 	if len(args) == 0 {
 		return nil, &ExecResult{}
@@ -183,7 +199,7 @@ func (s *Shell) executeSingleStream(ctx context.Context, cmdLine string, stdin i
 		result := s.cmdCd(cmdArgs)
 		return io.NopCloser(strings.NewReader(result.Output)), nil
 	case "pwd":
-		return io.NopCloser(strings.NewReader(s.Env.Get("CWD") + "\n")), nil
+		return io.NopCloser(strings.NewReader(s.Env.Get("PWD") + "\n")), nil
 	case "echo":
 		result := s.cmdEcho(cmdArgs)
 		return io.NopCloser(strings.NewReader(result.Output)), nil
@@ -200,7 +216,7 @@ func (s *Shell) executeSingleStream(ctx context.Context, cmdLine string, stdin i
 		if lsErr != nil {
 			return nil, &ExecResult{Output: lsErr.Error() + "\n", Code: 1}
 		}
-		ctx = WithEnv(ctx, map[string]string{"CWD": s.Env.Get("CWD")})
+		ctx = WithEnv(ctx, map[string]string{"PWD": s.Env.Get("PWD")})
 		rc, execErr := s.vos.Exec(ctx, lsPath, []string{path}, nil)
 		if execErr != nil {
 			return nil, &ExecResult{Output: fmt.Sprintf("ls: %v\n", execErr), Code: 1}
@@ -208,7 +224,7 @@ func (s *Shell) executeSingleStream(ctx context.Context, cmdLine string, stdin i
 		return rc, nil
 	}
 
-	ctx = WithEnv(ctx, map[string]string{"CWD": s.Env.Get("CWD")})
+	ctx = WithEnv(ctx, map[string]string{"PWD": s.Env.Get("PWD")})
 	rc, execErr := s.vos.Exec(ctx, path, cmdArgs, stdin)
 	if execErr != nil {
 		return nil, &ExecResult{Output: fmt.Sprintf("%s: %v\n", cmd, execErr), Code: 1}
@@ -219,6 +235,9 @@ func (s *Shell) executeSingleStream(ctx context.Context, cmdLine string, stdin i
 // executeSingle runs a single command (no pipes).
 // If redir is not nil, command output is written to the specified file.
 func (s *Shell) executeSingle(ctx context.Context, cmdLine string, stdin io.Reader, redir *redirection) *ExecResult {
+	// Expand environment variables for each command execution
+	cmdLine = s.expandEnvVars(cmdLine)
+
 	args := tokenize(cmdLine)
 	if len(args) == 0 {
 		return &ExecResult{}
@@ -231,7 +250,7 @@ func (s *Shell) executeSingle(ctx context.Context, cmdLine string, stdin io.Read
 	case "cd":
 		return s.cmdCd(cmdArgs)
 	case "pwd":
-		return &ExecResult{Output: s.Env.Get("CWD") + "\n"}
+		return &ExecResult{Output: s.Env.Get("PWD") + "\n"}
 	case "echo":
 		return s.cmdEcho(cmdArgs)
 	}
@@ -247,7 +266,7 @@ func (s *Shell) executeSingle(ctx context.Context, cmdLine string, stdin io.Read
 		if lsErr != nil {
 			return &ExecResult{Output: lsErr.Error() + "\n", Code: 1}
 		}
-		ctx = WithEnv(ctx, map[string]string{"CWD": s.Env.Get("CWD")})
+		ctx = WithEnv(ctx, map[string]string{"PWD": s.Env.Get("PWD")})
 		rc, execErr := s.vos.Exec(ctx, lsPath, []string{path}, nil)
 		if execErr != nil {
 			return &ExecResult{Output: fmt.Sprintf("ls: %v\n", execErr), Code: 1}
@@ -262,7 +281,7 @@ func (s *Shell) executeSingle(ctx context.Context, cmdLine string, stdin io.Read
 		return &ExecResult{Output: output}
 	}
 
-	ctx = WithEnv(ctx, map[string]string{"CWD": s.Env.Get("CWD")})
+	ctx = WithEnv(ctx, map[string]string{"PWD": s.Env.Get("PWD")})
 	rc, execErr := s.vos.Exec(ctx, path, cmdArgs, stdin)
 	if execErr != nil {
 		return &ExecResult{Output: fmt.Sprintf("%s: %v\n", cmd, execErr), Code: 1}
@@ -308,10 +327,10 @@ func (s *Shell) writeOutput(ctx context.Context, redir *redirection, output stri
 
 func (s *Shell) cmdCd(args []string) *ExecResult {
 	if len(args) == 0 {
-		s.Env.Set("CWD", "/")
+		s.Env.Set("PWD", "/")
 		return &ExecResult{}
 	}
-	s.Env.Set("CWD", s.absPath(args[0]))
+	s.Env.Set("PWD", s.absPath(args[0]))
 	return &ExecResult{}
 }
 
@@ -381,10 +400,10 @@ func (s *Shell) absPath(p string) string {
 	}
 	// Strip "./" prefix.
 	p = strings.TrimPrefix(p, "./")
-	if s.Env.Get("CWD") == "/" {
+	if s.Env.Get("PWD") == "/" {
 		return CleanPath("/" + p)
 	}
-	return CleanPath(s.Env.Get("CWD") + "/" + p)
+	return CleanPath(s.Env.Get("PWD") + "/" + p)
 }
 
 // splitPipe splits a command line by unquoted pipe characters.
@@ -414,6 +433,193 @@ func splitPipe(s string) []string {
 		segments = append(segments, current.String())
 	}
 	return segments
+}
+
+// logicalOp represents a logical operator between commands.
+type logicalOp int
+
+const (
+	opNone logicalOp = iota
+	opAnd // &&
+	opOr  // ||
+)
+
+// logicalSegment holds a command and its logical operator to the next command.
+type logicalSegment struct {
+	cmd string
+	op  logicalOp
+}
+
+// splitLogicalOps splits a command line by unquoted && and || operators.
+// Returns nil if no logical operators are found.
+func splitLogicalOps(s string) []logicalSegment {
+	var segments []logicalSegment
+	var current strings.Builder
+	inSingle := false
+	inDouble := false
+
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		switch {
+		case ch == '\'' && !inDouble:
+			inSingle = !inSingle
+			current.WriteByte(ch)
+		case ch == '"' && !inSingle:
+			inDouble = !inDouble
+			current.WriteByte(ch)
+		case ch == '&' && !inSingle && !inDouble:
+			// Check for &&
+			if i+1 < len(s) && s[i+1] == '&' {
+				if current.Len() > 0 {
+					segments = append(segments, logicalSegment{cmd: current.String(), op: opAnd})
+					current.Reset()
+				}
+				i++ // skip second &
+				continue
+			}
+			current.WriteByte(ch)
+		case ch == '|' && !inSingle && !inDouble:
+			// Check for || (but not | which is handled by splitPipe)
+			if i+1 < len(s) && s[i+1] == '|' {
+				if current.Len() > 0 {
+					segments = append(segments, logicalSegment{cmd: current.String(), op: opOr})
+					current.Reset()
+				}
+				i++ // skip second |
+				continue
+			}
+			current.WriteByte(ch)
+		default:
+			current.WriteByte(ch)
+		}
+	}
+	if current.Len() > 0 {
+		segments = append(segments, logicalSegment{cmd: current.String(), op: opNone})
+	}
+
+	// If no operators found, return nil
+	if len(segments) == 0 {
+		return nil
+	}
+	return segments
+}
+
+// executeLogicalOps handles && and || operators.
+func (s *Shell) executeLogicalOps(ctx context.Context, segments []logicalSegment) *ExecResult {
+	var output strings.Builder
+	var lastCode int
+
+	for i, seg := range segments {
+		seg.cmd = strings.TrimSpace(seg.cmd)
+		if seg.cmd == "" {
+			continue
+		}
+
+		// Parse redirection from the command (only apply to last command if present)
+		var redir *redirection
+		cmdPart := seg.cmd
+		if i == len(segments)-1 {
+			redir, cmdPart = parseRedirection(seg.cmd)
+			cmdPart = strings.TrimSpace(cmdPart)
+		}
+
+		// Execute the command
+		result := s.executeSingle(ctx, cmdPart, nil, redir)
+
+		// Accumulate output
+		output.WriteString(result.Output)
+		lastCode = result.Code
+
+		switch seg.op {
+		case opAnd:
+			// && : only run next command if this one succeeded (Code == 0)
+			if result.Code != 0 {
+				return &ExecResult{Output: output.String(), Code: result.Code}
+			}
+		case opOr:
+			// || : only run next command if this one failed (Code != 0)
+			if result.Code == 0 {
+				// Command succeeded, skip remaining commands
+				return &ExecResult{Output: output.String(), Code: 0}
+			}
+		case opNone:
+			// Last command, return its result
+			return &ExecResult{Output: output.String(), Code: result.Code}
+		}
+	}
+
+	return &ExecResult{Output: output.String(), Code: lastCode}
+}
+
+// executeCommandGroup handles { cmd1; cmd2 } command groups.
+// The entire group can be redirected as a unit.
+func (s *Shell) executeCommandGroup(ctx context.Context, cmdLine string) *ExecResult {
+	// Find the matching closing brace
+	start := strings.Index(cmdLine, "{")
+	end := strings.LastIndex(cmdLine, "}")
+	if start == -1 || end == -1 || end <= start {
+		return &ExecResult{Output: "invalid command group\n", Code: 1}
+	}
+
+	// Extract content inside braces
+	inner := cmdLine[start+1 : end]
+	// Extract redirection after }
+	redir, afterBrace := parseRedirection(cmdLine[end+1:])
+	afterBrace = strings.TrimSpace(afterBrace)
+
+	// Split by semicolon (respecting quotes)
+	commands := splitBySemicolon(inner)
+
+	var output strings.Builder
+	var lastCode int
+
+	for _, cmd := range commands {
+		cmd = strings.TrimSpace(cmd)
+		if cmd == "" {
+			continue
+		}
+		result := s.Execute(ctx, cmd)
+		output.WriteString(result.Output)
+		lastCode = result.Code
+	}
+
+	// Handle redirection after }
+	if redir != nil && redir.path != "" {
+		return s.writeOutput(ctx, redir, output.String())
+	}
+
+	return &ExecResult{Output: output.String(), Code: lastCode}
+}
+
+// splitBySemicolon splits a string by unquoted semicolons.
+func splitBySemicolon(s string) []string {
+	var commands []string
+	var current strings.Builder
+	inSingle := false
+	inDouble := false
+
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		switch {
+		case ch == '\'' && !inDouble:
+			inSingle = !inSingle
+			current.WriteByte(ch)
+		case ch == '"' && !inSingle:
+			inDouble = !inDouble
+			current.WriteByte(ch)
+		case ch == ';' && !inSingle && !inDouble:
+			if current.Len() > 0 {
+				commands = append(commands, current.String())
+				current.Reset()
+			}
+		default:
+			current.WriteByte(ch)
+		}
+	}
+	if current.Len() > 0 {
+		commands = append(commands, current.String())
+	}
+	return commands
 }
 
 // redirection holds output redirection info.

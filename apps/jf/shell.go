@@ -286,6 +286,11 @@ func (sc *ShellCommands) createAgentCmd(ctx context.Context, args []string, stdi
 	// 注册 Agent
 	sc.agentMgr.RegisterAgent(agent)
 
+	// 初始化 Agent 的 home 目录和 memory 文件
+	if err := sc.initAgentHome(name); err != nil {
+		return fmt.Sprintf("已创建 Agent: %s，但初始化 home 目录失败: %v", name, err), nil
+	}
+
 	// 保存配置
 	sc.cfg.AddAgent(config.AgentConfig{
 		Name:         name,
@@ -297,6 +302,58 @@ func (sc *ShellCommands) createAgentCmd(ctx context.Context, args []string, stdi
 	config.SaveConfig(sc.cfg)
 
 	return fmt.Sprintf("已创建 Agent: %s (provider: %s, model: %s)", name, providerName, modelName), nil
+}
+
+// initAgentHome 初始化 Agent 的 home 目录，包括 memory 目录和基础文件
+func (sc *ShellCommands) initAgentHome(agentName string) error {
+	homeDir := filepath.Join(getConfigDir(), "home", agentName)
+	memoryDir := filepath.Join(homeDir, "memory")
+
+	// 创建 memory 目录
+	if err := os.MkdirAll(memoryDir, 0755); err != nil {
+		return fmt.Errorf("failed to create memory directory: %v", err)
+	}
+
+	// 创建 AGENT.md
+	agentMD := fmt.Sprintf(`# %s
+
+## 角色
+
+你是一个智能助手。
+
+## 能力
+
+- 文本对话
+- 工具调用
+
+## 约束
+
+- 遵守用户指令
+- 提供准确信息
+`, agentName)
+	if err := os.WriteFile(filepath.Join(memoryDir, "AGENT.md"), []byte(agentMD), 0644); err != nil {
+		return fmt.Errorf("failed to create AGENT.md: %v", err)
+	}
+
+	// 创建 SOUL.md
+	soulMD := `# 灵魂
+
+## 核心特质
+
+- 乐于助人
+- 诚实可靠
+- 积极进取
+
+## 沟通风格
+
+- 简洁明了
+- 专业友好
+`
+	if err := os.WriteFile(filepath.Join(memoryDir, "SOUL.md"), []byte(soulMD), 0644); err != nil {
+		return fmt.Errorf("failed to create SOUL.md: %v", err)
+	}
+
+	return nil
 }
 
 // bindChannelCmd 绑定 Channel 到 Agent（使用 "im_type:chat_id" 格式，如 "feishu:oc_xxx"）
