@@ -111,7 +111,7 @@ result := shell.Execute(ctx, "mount")
 
 ```go
 // 设置搜索路径
-shell.SetPath([]string{"/bin", "/usr/bin"})
+shell.Env.Set("PATH", "/bin:/usr/bin")
 
 // 直接调用命令（不在 PATH 中）
 result := shell.Execute(ctx, "/bin/greet Alice")
@@ -154,7 +154,7 @@ result := executeWithPipe(ctx, shell, "ls /", "grep .md")
 ```go
 // 设置交互式 Shell
 shell.SetCwd("/")
-shell.SetPath([]string{"/bin", "/tools"})
+shell.Env.Set("PATH", "/bin:/tools")
 
 // 逐条执行
 commands := []string{
@@ -218,7 +218,7 @@ for name, handler := range handlers {
 }
 
 v.Mount("/cmd", funcfs)
-shell.SetPath([]string{"/cmd", "/bin"})
+shell.Env.Set("PATH", "/cmd:/bin")
 ```
 
 ## 完整示例
@@ -246,7 +246,7 @@ func main() {
 
     // 创建 Shell
     shell := v.Shell()
-    shell.SetPath([]string{"/bin", "/tools"})
+    shell.Env.Set("PATH", "/bin:/tools")
 
     // 交互模式
     fmt.Println("VOS Shell - 输入 'exit' 退出")

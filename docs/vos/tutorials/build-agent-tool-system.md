@@ -173,7 +173,7 @@ func main() {
     // 设置 VOS
     v := setupVOS()
     shell := v.Shell()
-    shell.SetPath([]string{"/bin", "/tools"})
+    shell.Env.Set("PATH", "/bin:/tools")
 
     // 创建 LLM 客户端（需要配置）
     // client, _ := llm.QuickClient(llm.ProviderOpenAI, "sk-key", "gpt-4o")
@@ -216,7 +216,7 @@ func main() {
 ### 2. PATH 机制
 
 ```go
-shell.SetPath([]string{"/bin", "/tools"})
+shell.Env.Set("PATH", "/bin:/tools")
 ```
 
 - `/bin`: 系统内置命令 (ls, read, write, stat, search, mount)

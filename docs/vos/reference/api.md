@@ -209,17 +209,17 @@ func (s *Shell) ExecuteWithStdin(ctx context.Context, command, stdin string) *Ex
 ### 状态
 
 ```go
-// 获取/设置当前目录
+// 获取当前目录
 func (s *Shell) Cwd() string
-func (s *Shell) SetCwd(path string)
 
-// 获取/设置 PATH
-func (s *Shell) Path() []string
-func (s *Shell) SetPath(path []string)
+// 环境变量
+type ShellEnv struct {
+    data map[string]string
+}
+func (e *ShellEnv) Get(key string) string
+func (e *ShellEnv) Set(key, value string)
 
-// 获取/设置环境变量
-func (s *Shell) Env() map[string]string
-func (s *Shell) SetEnv(key, value string)
+func (s *Shell) Env *ShellEnv
 ```
 
 ### ExecuteResult

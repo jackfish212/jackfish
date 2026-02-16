@@ -167,7 +167,7 @@ type Agent struct {
 // NewAgent 创建新的 Agent
 func NewAgent(v *vos.VirtualOS, llmClient llm.Client, config *llm.ProviderConfig) *Agent {
 	shell := v.Shell()
-	shell.SetPath([]string{"/bin", "/tools"})
+	shell.Env.Set("PATH", "/bin:/tools")
 
 	return &Agent{
 		v:      v,

@@ -71,7 +71,7 @@ entry, err := v.Stat(ctx, "/data/readme.md")
 ```go
 // 创建 Shell
 shell := v.Shell()
-shell.SetPath([]string{"/data"})
+shell.Env.Set("PATH", "/data")
 
 // 执行命令
 result := shell.Execute(ctx, "ls /data")

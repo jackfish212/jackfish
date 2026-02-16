@@ -1,0 +1,281 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"sync"
+
+	"jack-fish/llm"
+	vos "jack-fish/vos"
+)
+
+// Agent LLM Agent
+type Agent struct {
+	Name         string
+	ModelName    string
+	SystemPrompt string
+
+	v        *vos.VirtualOS
+	shell    *vos.Shell
+	llm      llm.Client
+	tools    []llm.Tool
+	messages []llm.Message
+	msgMu    sync.Mutex
+}
+
+// NewAgent 创建新的 Agent
+func NewAgent(v *vos.VirtualOS, name string, modelName string, systemPrompt string, llmClient llm.Client) *Agent {
+	shell := v.Shell()
+	shell.Env.Set("PATH", "/bin:/tools")
+
+	return &Agent{
+		Name:         name,
+		ModelName:    modelName,
+		SystemPrompt: systemPrompt,
+		v:            v,
+		shell:        shell,
+		llm:          llmClient,
+		tools:        []llm.Tool{createVOSShellTool()},
+		messages:     []llm.Message{},
+	}
+}
+
+// Reset 重置对话历史
+func (a *Agent) Reset() {
+	a.msgMu.Lock()
+	defer a.msgMu.Unlock()
+
+	a.messages = []llm.Message{
+		{
+			Role:    llm.RoleSystem,
+			Content: a.SystemPrompt,
+		},
+	}
+}
+
+// Process 处理用户消息并写入输出通道
+func (a *Agent) Process(ctx context.Context, userMessage string, outputChan chan<- string) error {
+	// 添加用户消息到历史
+	a.msgMu.Lock()
+	a.messages = append(a.messages, llm.Message{
+		Role:    llm.RoleUser,
+		Content: userMessage,
+	})
+	a.msgMu.Unlock()
+
+	maxRounds := 10
+
+	for round := 1; round <= maxRounds; round++ {
+		// 发送请求到 LLM
+		a.msgMu.Lock()
+		messages := make([]llm.Message, len(a.messages))
+		copy(messages, a.messages)
+		a.msgMu.Unlock()
+
+		req := llm.NewChatRequest(a.ModelName, messages).WithTools(a.tools)
+
+		// 使用非流式输出
+		resp, err := a.llm.Chat(ctx, req)
+		if err != nil {
+			return fmt.Errorf("chat failed: %w", err)
+		}
+
+		// 发送文本响应
+		if resp.Message.Content != "" {
+			outputChan <- resp.Message.Content
+		}
+
+		// 保存响应
+		a.msgMu.Lock()
+		a.messages = append(a.messages, resp.Message)
+		a.msgMu.Unlock()
+
+		// 检查是否有工具调用
+		if len(resp.Message.ToolCalls) == 0 {
+			// 没有工具调用，完成
+			close(outputChan)
+			return nil
+		}
+
+		// 执行工具调用
+		var toolResults strings.Builder
+		toolResults.WriteString(fmt.Sprintf("\n[工具调用，共 %d 个]\n", len(resp.Message.ToolCalls)))
+		for i, tc := range resp.Message.ToolCalls {
+			toolResults.WriteString(fmt.Sprintf("%d. %s\n", i+1, tc.Name))
+
+			commandArg, ok := tc.Args["command"].(string)
+			if !ok {
+				toolResults.WriteString("   错误: 无效的命令参数\n")
+				continue
+			}
+
+			toolResults.WriteString(fmt.Sprintf("   命令: %s\n", commandArg))
+
+			// 执行命令
+			result := a.executeShellCommand(ctx, commandArg)
+			toolResults.WriteString(fmt.Sprintf("   结果:\n%s\n", indentText(result, "   ")))
+
+			// 将工具执行结果添加到消息历史
+			a.msgMu.Lock()
+			a.messages = append(a.messages, llm.Message{
+				Role:    llm.RoleTool,
+				ToolID:  tc.ID,
+				Content: result,
+			})
+			a.msgMu.Unlock()
+		}
+
+		// 批量发送工具调用结果
+		outputChan <- toolResults.String()
+	}
+
+	close(outputChan)
+	return nil
+}
+
+// SwitchModel 切换模型
+func (a *Agent) SwitchModel(llmClient llm.Client) {
+	a.msgMu.Lock()
+	defer a.msgMu.Unlock()
+	a.llm = llmClient
+}
+
+// executeShellCommand 执行 VOS Shell 命令
+func (a *Agent) executeShellCommand(ctx context.Context, command string) string {
+	result := a.shell.Execute(ctx, command)
+	if result.Code != 0 {
+		return fmt.Sprintf("Error (exit code %d): %s", result.Code, result.Output)
+	}
+	return result.Output
+}
+
+// AgentManager Agent 管理器
+type AgentManager struct {
+	agents        map[string]*Agent // name -> Agent
+	channelAgents map[string]string // channelID -> agentName
+	mu            sync.RWMutex
+}
+
+// NewAgentManager 创建 Agent 管理器
+func NewAgentManager() *AgentManager {
+	return &AgentManager{
+		agents:        make(map[string]*Agent),
+		channelAgents: make(map[string]string),
+	}
+}
+
+// RegisterAgent 注册 Agent
+func (am *AgentManager) RegisterAgent(agent *Agent) {
+	am.mu.Lock()
+	defer am.mu.Unlock()
+	am.agents[agent.Name] = agent
+}
+
+// GetAgent 获取 Agent
+func (am *AgentManager) GetAgent(name string) (*Agent, bool) {
+	am.mu.RLock()
+	defer am.mu.RUnlock()
+	agent, ok := am.agents[name]
+	return agent, ok
+}
+
+// ListAgents 列出所有 Agent
+func (am *AgentManager) ListAgents() []*Agent {
+	am.mu.RLock()
+	defer am.mu.RUnlock()
+
+	agents := make([]*Agent, 0, len(am.agents))
+	for _, agent := range am.agents {
+		agents = append(agents, agent)
+	}
+	return agents
+}
+
+// BindChannel 绑定 channel 到 agent
+func (am *AgentManager) BindChannel(channelID, agentName string) {
+	am.mu.Lock()
+	defer am.mu.Unlock()
+	am.channelAgents[channelID] = agentName
+}
+
+// GetChannelAgent 获取 channel 对应的 agent
+func (am *AgentManager) GetChannelAgent(channelID string) (*Agent, bool) {
+	am.mu.RLock()
+	defer am.mu.RUnlock()
+
+	agentName, ok := am.channelAgents[channelID]
+	if !ok {
+		// 如果没有绑定，返回第一个 Agent
+		for _, agent := range am.agents {
+			return agent, true
+		}
+		return nil, false
+	}
+
+	agent, ok := am.agents[agentName]
+	return agent, ok
+}
+
+// GetChannelAgentName 获取 channel 绑定的 agent 名称
+func (am *AgentManager) GetChannelAgentName(channelID string) string {
+	am.mu.RLock()
+	defer am.mu.RUnlock()
+
+	if agentName, ok := am.channelAgents[channelID]; ok {
+		return agentName
+	}
+	// 返回第一个
+	for name := range am.agents {
+		return name
+	}
+	return ""
+}
+
+// ListChannelBindings 列出所有 channel 绑定
+func (am *AgentManager) ListChannelBindings() map[string]string {
+	am.mu.RLock()
+	defer am.mu.RUnlock()
+
+	bindings := make(map[string]string)
+	for k, v := range am.channelAgents {
+		bindings[k] = v
+	}
+	return bindings
+}
+
+// SetChannelAgentsFromConfig 从配置初始化 channel -> agent 映射
+func (am *AgentManager) SetChannelAgentsFromConfig(channels map[string]string) {
+	am.mu.Lock()
+	defer am.mu.Unlock()
+	for k, v := range channels {
+		am.channelAgents[k] = v
+	}
+}
+
+// createVOSShellTool 将 VOS Shell 命令包装为 LLM Tool
+func createVOSShellTool() llm.Tool {
+	return llm.Tool{
+		Name:        "shell",
+		Description: "Execute VOS shell commands to explore the virtual filesystem. Available commands: ls, read, cat, stat, search, grep, cd, pwd, mount. Examples: 'ls /', 'read /docs/readme.md', 'search .md', 'stat /tools/greet'",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"command": map[string]any{
+					"type":        "string",
+					"description": "The shell command to execute. Examples: 'ls /', 'read /docs/readme.md', 'stat /tools/greet', 'search .md', 'cd /docs', 'pwd'",
+				},
+			},
+			"required": []string{"command"},
+		},
+	}
+}
+
+// indentText 为文本添加缩进
+func indentText(text string, indent string) string {
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		lines[i] = indent + line
+	}
+	return strings.Join(lines, "\n")
+}

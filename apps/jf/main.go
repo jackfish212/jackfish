@@ -1,0 +1,237 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"flag"
+	"fmt"
+	"log"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+
+	"jack-fish/channels"
+	_ "jack-fish/vos/builtins"
+)
+
+var (
+	appID            = flag.String("app-id", "", "Feishu App ID (or use FEISHU_APP_ID env)")
+	appSecret        = flag.String("app-secret", "", "Feishu App Secret (or use FEISHU_APP_SECRET env)")
+	verificationToken = flag.String("verify-token", "", "Feishu Verification Token (or use FEISHU_VERIFY_TOKEN env)")
+	encryptKey       = flag.String("encrypt-key", "", "Feishu Encrypt Key (optional, for encrypted events)")
+	configPath       = flag.String("config", "", "Config file path")
+	interactive      = flag.Bool("i", false, "Run in interactive mode")
+)
+
+func main() {
+	flag.Parse()
+
+	fmt.Println("=== JF - Jack Fish ===")
+	fmt.Println("一个整合消息通道、VOS 和 LLM Agent 的常驻程序")
+	fmt.Println()
+
+	// 加载配置
+	config, err := LoadConfig()
+	if err != nil {
+		log.Printf("[Warning] Failed to load config: %v", err)
+		config = DefaultConfig()
+	}
+
+	// 检查是否有模型配置
+	if !config.HasModels() {
+		fmt.Println("【首次启动】未找到模型配置，进入交互式配置...")
+		reader := bufio.NewReader(os.Stdin)
+		config, err = InteractiveConfig(config, reader)
+		if err != nil {
+			log.Fatalf("交互式配置失败: %v", err)
+		}
+	}
+
+	// 读取飞书配置（命令行 flag > 环境变量 > 配置文件）
+	feishuConfig := getFeishuConfig(config)
+
+	// 创建飞书客户端
+	client, err := channels.NewFeishuClient(
+		feishuConfig.AppID,
+		feishuConfig.AppSecret,
+		feishuConfig.VerificationToken,
+		feishuConfig.EncryptKey,
+	)
+	if err != nil {
+		log.Fatalf("Failed to create Feishu client: %v", err)
+	}
+
+	// 创建 Provider 管理器
+	providerMgr := NewProviderManager()
+
+	// 设置 VOS
+	v := SetupShellVOS()
+
+	// 创建 Agent 管理器
+	agentMgr := NewAgentManager()
+
+	// 从配置创建 Agent
+	for _, agentConfig := range config.Agents {
+		modelConfig := config.GetModel(agentConfig.ModelName)
+		if modelConfig == nil {
+			log.Printf("[Warning] Model not found for agent %s: %s", agentConfig.Name, agentConfig.ModelName)
+			continue
+		}
+
+		client, err := providerMgr.CreateClient(modelConfig)
+		if err != nil {
+			log.Printf("[Warning] Failed to create LLM client for agent %s: %v", agentConfig.Name, err)
+			continue
+		}
+
+		agent := NewAgent(v, agentConfig.Name, agentConfig.ModelName, agentConfig.SystemPrompt, client)
+		agent.Reset()
+		agentMgr.RegisterAgent(agent)
+		log.Printf("[Info] Registered agent: %s (model: %s)", agentConfig.Name, agentConfig.ModelName)
+	}
+
+	// 如果没有 Agent，创建默认 Agent
+	if len(agentMgr.ListAgents()) == 0 {
+		defaultModel := config.GetDefaultModel()
+		if defaultModel != nil {
+			client, err := providerMgr.CreateClient(defaultModel)
+			if err == nil {
+				agent := NewAgent(v, "main", defaultModel.Name, "你是一个智能助手。", client)
+				agent.Reset()
+				agentMgr.RegisterAgent(agent)
+				log.Printf("[Info] Created default agent: main (model: %s)", defaultModel.Name)
+
+				// 保存配置
+				config.AddAgent(AgentConfig{
+					Name:         "main",
+					ModelName:    defaultModel.Name,
+					SystemPrompt: "你是一个智能助手。",
+				})
+				SaveConfig(config)
+			}
+		}
+	}
+
+	// 初始化 channel -> agent 映射
+	agentMgr.SetChannelAgentsFromConfig(config.Channels)
+
+	// 创建 Shell 命令封装
+	shellCmds := NewShellCommands(v, agentMgr, providerMgr, config)
+
+	// 创建消息路由器
+	router := NewMessageRouter(agentMgr, shellCmds, client)
+
+	// 设置消息处理器
+	client.SetMessageHandler(func(msg *channels.InboundMessage) {
+		router.HandleMessage(msg)
+	})
+
+	// 如果是交互模式
+	if *interactive || os.Getenv("FEISHU_OPEN_ID") != "" {
+		runInteractiveMode(client)
+		return
+	}
+
+	// 运行 WebSocket 监听模式
+	runWebSocketMode(client)
+}
+
+// getFeishuConfig 获取飞书配置
+func getFeishuConfig(config *Config) FeishuConfig {
+	// 命令行 flag 优先
+	if *appID != "" {
+		return FeishuConfig{
+			AppID:            *appID,
+			AppSecret:        *appSecret,
+			VerificationToken: *verificationToken,
+			EncryptKey:       *encryptKey,
+		}
+	}
+
+	// 环境变量
+	if os.Getenv("FEISHU_APP_ID") != "" {
+		return FeishuConfig{
+			AppID:            os.Getenv("FEISHU_APP_ID"),
+			AppSecret:        os.Getenv("FEISHU_APP_SECRET"),
+			VerificationToken: os.Getenv("FEISHU_VERIFY_TOKEN"),
+			EncryptKey:       os.Getenv("FEISHU_ENCRYPT_KEY"),
+		}
+	}
+
+	// 使用配置文件
+	return config.Feishu
+}
+
+// runInteractiveMode 运行交互模式
+func runInteractiveMode(client *channels.FeishuClient) {
+	openID := os.Getenv("FEISHU_OPEN_ID")
+	if openID == "" {
+		log.Fatal("FEISHU_OPEN_ID is required for interactive mode")
+	}
+
+	log.Printf("[Interactive Mode] Sending messages to Open ID: %s", openID)
+	log.Printf("[Info] Type your message and press Enter to send")
+	log.Printf("[Info] Type 'quit' or 'exit' to stop")
+
+	ctx := context.Background()
+	reader := bufio.NewReader(os.Stdin)
+
+	// 尝试启动 WebSocket 监听
+	if err := client.Start(ctx); err != nil {
+		log.Printf("[Warning] Failed to start WebSocket: %v", err)
+	} else {
+		log.Printf("[Info] WebSocket listener started")
+	}
+
+	// 消息发送循环
+	for {
+		fmt.Print("> ")
+		text, err := reader.ReadString('\n')
+		if err != nil {
+			log.Printf("[Error] Failed to read input: %v", err)
+			continue
+		}
+
+		text = strings.TrimSpace(text)
+		if text == "" {
+			continue
+		}
+
+		if text == "quit" || text == "exit" {
+			log.Println("[Exiting] Goodbye!")
+			break
+		}
+
+		// 发送消息
+		if err := client.Send(ctx, openID, channels.ReceiveIDTypeOpenID, channels.MsgTypeText, text); err != nil {
+			log.Printf("[Error] Failed to send message: %v", err)
+		} else {
+			log.Printf("[Sent] To %s: %s", openID, text)
+		}
+	}
+
+	client.Stop()
+}
+
+// runWebSocketMode 运行 WebSocket 监听模式
+func runWebSocketMode(client *channels.FeishuClient) {
+	ctx := context.Background()
+
+	log.Printf("[Starting] WebSocket connection to Feishu...")
+	log.Printf("[Info] Send a message to the bot to start chatting")
+	log.Printf("[Info] Press Ctrl+C to stop")
+
+	if err := client.Start(ctx); err != nil {
+		log.Fatalf("Failed to start WebSocket: %v", err)
+	}
+
+	// 等待中断信号
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+	<-sigCh
+
+	log.Println("[Stopping] Shutting down...")
+	client.Stop()
+	log.Println("[Stopped] Bye!")
+}

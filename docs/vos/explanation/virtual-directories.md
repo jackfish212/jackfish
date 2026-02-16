@@ -200,7 +200,7 @@ func setupToolSystem(v *vos.VirtualOS) {
 
 // 用户视角
 shell := v.Shell()
-shell.SetPath([]string{"/bin", "/tools"})
+shell.Env.Set("PATH", "/bin:/tools")
 
 // 查看工具分类
 shell.Execute(ctx, "ls /tools")

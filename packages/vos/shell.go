@@ -8,6 +8,27 @@ import (
 	"strings"
 )
 
+// ShellEnv provides environment variables for Shell.
+// Includes standard variables like PATH and CWD.
+type ShellEnv struct {
+	data map[string]string
+}
+
+// NewShellEnv creates a new ShellEnv with default PATH and CWD.
+func NewShellEnv() *ShellEnv {
+	return &ShellEnv{data: map[string]string{"PATH": "/bin", "CWD": "/"}}
+}
+
+// Get returns the value of an environment variable.
+func (e *ShellEnv) Get(key string) string {
+	return e.data[key]
+}
+
+// Set sets an environment variable.
+func (e *ShellEnv) Set(key, value string) {
+	e.data[key] = value
+}
+
 // Shell provides a command-line interface to VOS operations.
 // It parses command strings and dispatches them: shell builtins (cd, pwd)
 // run in-process; all other commands are resolved via PATH and executed
@@ -20,36 +41,35 @@ import (
 //	pwd         — print working directory
 //
 // Other commands (e.g. ls, read, cat, write, stat, search, grep, mount)
-// are looked up in Shell.path (default ["/bin"]) and executed via VOS.Exec.
+// are looked up in Shell.Env.Get("PATH") (default "/bin") and executed via VOS.Exec.
 // Commands receive CWD via context (Env(ctx, "CWD")) and handle -h/--help themselves.
 //
-// Any other first token is resolved via PATH (Shell.path) and executed.
+// Any other first token is resolved via PATH (Shell.Env.Get("PATH")) and executed.
 // If the resolved path is a directory, it is listed (ls). Pipes are supported.
 //
 // Pipes:
 //
 //	read /tmp/data.txt | /bin/tool process
 type Shell struct {
-	vos  *VirtualOS
-	cwd  string
-	path []string // command search path, e.g. ["/bin"]
+	vos *VirtualOS
+	Env *ShellEnv
 }
 
 // NewShell creates a Shell bound to a VOS instance, starting at "/".
-// Default PATH is ["/bin"]. Call builtins.RegisterBuiltins(v, "/bin") before
+// Default PATH is "/bin". Call builtins.RegisterBuiltins(v, "/bin") before
 // using standard commands like ls, read, write, etc.
 func NewShell(v *VirtualOS) *Shell {
-	return &Shell{vos: v, cwd: "/", path: []string{"/bin"}}
-}
-
-// SetPath sets the command search path (e.g. []string{"/bin", "/tools"}).
-func (s *Shell) SetPath(path []string) {
-	s.path = path
+	return &Shell{vos: v, Env: NewShellEnv()}
 }
 
 // Cwd returns the current working directory (for tests and introspection).
 func (s *Shell) Cwd() string {
-	return s.cwd
+	return s.Env.Get("CWD")
+}
+
+// setCwd sets the current working directory.
+func (s *Shell) setCwd(path string) {
+	s.Env.Set("CWD", path)
 }
 
 // resolveCommand resolves a bare command name to a VOS path.
@@ -58,7 +78,16 @@ func (s *Shell) resolveCommand(ctx context.Context, cmd string) (string, error) 
 	if strings.HasPrefix(cmd, "/") || strings.HasPrefix(cmd, "./") {
 		return s.absPath(cmd), nil
 	}
-	for _, dir := range s.path {
+	pathStr := s.Env.Get("PATH")
+	if pathStr == "" {
+		pathStr = "/bin"
+	}
+	// Split PATH by ":" (standard Unix path separator)
+	dirs := strings.Split(pathStr, ":")
+	for _, dir := range dirs {
+		if dir == "" {
+			continue
+		}
 		candidate := dir + "/" + cmd
 		if entry, err := s.vos.Stat(ctx, candidate); err == nil && entry.Perm.CanExec() {
 			return candidate, nil
@@ -139,7 +168,7 @@ func (s *Shell) executeSingleStream(ctx context.Context, cmdLine string, stdin i
 		result := s.cmdCd(cmdArgs)
 		return io.NopCloser(strings.NewReader(result.Output)), nil
 	case "pwd":
-		return io.NopCloser(strings.NewReader(s.cwd + "\n")), nil
+		return io.NopCloser(strings.NewReader(s.Env.Get("CWD") + "\n")), nil
 	}
 
 	path, err := s.resolveCommand(ctx, cmd)
@@ -153,7 +182,7 @@ func (s *Shell) executeSingleStream(ctx context.Context, cmdLine string, stdin i
 		if lsErr != nil {
 			return nil, &ExecResult{Output: lsErr.Error() + "\n", Code: 1}
 		}
-		ctx = WithEnv(ctx, map[string]string{"CWD": s.cwd})
+		ctx = WithEnv(ctx, map[string]string{"CWD": s.Env.Get("CWD")})
 		rc, execErr := s.vos.Exec(ctx, lsPath, []string{path}, nil)
 		if execErr != nil {
 			return nil, &ExecResult{Output: fmt.Sprintf("ls: %v\n", execErr), Code: 1}
@@ -161,7 +190,7 @@ func (s *Shell) executeSingleStream(ctx context.Context, cmdLine string, stdin i
 		return rc, nil
 	}
 
-	ctx = WithEnv(ctx, map[string]string{"CWD": s.cwd})
+	ctx = WithEnv(ctx, map[string]string{"CWD": s.Env.Get("CWD")})
 	rc, execErr := s.vos.Exec(ctx, path, cmdArgs, stdin)
 	if execErr != nil {
 		return nil, &ExecResult{Output: fmt.Sprintf("%s: %v\n", cmd, execErr), Code: 1}
@@ -182,7 +211,7 @@ func (s *Shell) executeSingle(ctx context.Context, cmdLine string, stdin io.Read
 	case "cd":
 		return s.cmdCd(cmdArgs)
 	case "pwd":
-		return &ExecResult{Output: s.cwd + "\n"}
+		return &ExecResult{Output: s.Env.Get("CWD") + "\n"}
 	}
 
 	path, err := s.resolveCommand(ctx, cmd)
@@ -196,7 +225,7 @@ func (s *Shell) executeSingle(ctx context.Context, cmdLine string, stdin io.Read
 		if lsErr != nil {
 			return &ExecResult{Output: lsErr.Error() + "\n", Code: 1}
 		}
-		ctx = WithEnv(ctx, map[string]string{"CWD": s.cwd})
+		ctx = WithEnv(ctx, map[string]string{"CWD": s.Env.Get("CWD")})
 		rc, execErr := s.vos.Exec(ctx, lsPath, []string{path}, nil)
 		if execErr != nil {
 			return &ExecResult{Output: fmt.Sprintf("ls: %v\n", execErr), Code: 1}
@@ -207,7 +236,7 @@ func (s *Shell) executeSingle(ctx context.Context, cmdLine string, stdin io.Read
 		return &ExecResult{Output: buf.String()}
 	}
 
-	ctx = WithEnv(ctx, map[string]string{"CWD": s.cwd})
+	ctx = WithEnv(ctx, map[string]string{"CWD": s.Env.Get("CWD")})
 	rc, execErr := s.vos.Exec(ctx, path, cmdArgs, stdin)
 	if execErr != nil {
 		return &ExecResult{Output: fmt.Sprintf("%s: %v\n", cmd, execErr), Code: 1}
@@ -224,10 +253,10 @@ func (s *Shell) executeSingle(ctx context.Context, cmdLine string, stdin io.Read
 
 func (s *Shell) cmdCd(args []string) *ExecResult {
 	if len(args) == 0 {
-		s.cwd = "/"
+		s.Env.Set("CWD", "/")
 		return &ExecResult{}
 	}
-	s.cwd = s.absPath(args[0])
+	s.Env.Set("CWD", s.absPath(args[0]))
 	return &ExecResult{}
 }
 
@@ -243,10 +272,10 @@ func (s *Shell) absPath(p string) string {
 	}
 	// Strip "./" prefix.
 	p = strings.TrimPrefix(p, "./")
-	if s.cwd == "/" {
+	if s.Env.Get("CWD") == "/" {
 		return CleanPath("/" + p)
 	}
-	return CleanPath(s.cwd + "/" + p)
+	return CleanPath(s.Env.Get("CWD") + "/" + p)
 }
 
 // splitPipe splits a command line by unquoted pipe characters.

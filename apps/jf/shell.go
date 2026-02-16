@@ -1,0 +1,287 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	vos "jack-fish/vos"
+	"jack-fish/vos/mounts"
+)
+
+// ShellCommands 定义 VOS Shell 命令封装
+type ShellCommands struct {
+	v           *vos.VirtualOS
+	agentMgr    *AgentManager
+	providerMgr *ProviderManager
+	config      *Config
+	sbin        *mounts.FuncFS // /sbin 目录，包含管理命令
+}
+
+// NewShellCommands 创建 Shell 命令封装
+func NewShellCommands(v *vos.VirtualOS, agentMgr *AgentManager, providerMgr *ProviderManager, config *Config) *ShellCommands {
+	sc := &ShellCommands{
+		v:           v,
+		agentMgr:    agentMgr,
+		providerMgr: providerMgr,
+		config:      config,
+	}
+
+	// 创建 /sbin 目录并注册管理命令
+	sc.sbin = mounts.NewFuncFS()
+	sc.registerAdminCommands()
+	v.Mount("/sbin", sc.sbin)
+
+	// 将 /sbin 加入 Shell 的 PATH
+	shell := v.Shell()
+	shell.Env.Set("PATH", "/bin:/sbin:/tools")
+
+	return sc
+}
+
+// registerAdminCommands 注册管理命令到 /sbin
+func (sc *ShellCommands) registerAdminCommands() {
+	sc.sbin.RegisterFunc("list_models", sc.listModelsCmd, mounts.FuncMeta{
+		Description: "列出所有可用模型",
+		Usage:       "list_models",
+	})
+	sc.sbin.RegisterFunc("list_agents", sc.listAgentsCmd, mounts.FuncMeta{
+		Description: "列出所有 Agent",
+		Usage:       "list_agents",
+	})
+	sc.sbin.RegisterFunc("switch_model", sc.switchModelCmd, mounts.FuncMeta{
+		Description: "切换当前 Agent 使用的模型",
+		Usage:       "switch_model <model_name>",
+	})
+	sc.sbin.RegisterFunc("switch_agent", sc.switchAgentCmd, mounts.FuncMeta{
+		Description: "切换当前 Channel 绑定的 Agent",
+		Usage:       "switch_agent <agent_name>",
+	})
+	sc.sbin.RegisterFunc("create_agent", sc.createAgentCmd, mounts.FuncMeta{
+		Description: "创建新 Agent",
+		Usage:       "create_agent <name> <model_name>",
+	})
+	sc.sbin.RegisterFunc("bind_channel", sc.bindChannelCmd, mounts.FuncMeta{
+		Description: "绑定 Channel 到 Agent",
+		Usage:       "bind_channel <channel_id> <agent_name>",
+	})
+	sc.sbin.RegisterFunc("list_channels", sc.listChannelsCmd, mounts.FuncMeta{
+		Description: "列出 Channel 绑定",
+		Usage:       "list_channels",
+	})
+	sc.sbin.RegisterFunc("add_model", sc.addModelCmd, mounts.FuncMeta{
+		Description: "添加模型",
+		Usage:       "add_model",
+	})
+}
+
+// SetupShellVOS 设置用于 Shell 命令的 VOS
+func SetupShellVOS() *vos.VirtualOS {
+	v := vos.New()
+
+	// 挂载文档目录（内存文件系统）
+	docs := mounts.NewMemFS(vos.PermRW)
+	docs.AddFile("readme.md", []byte(`# JF Shell 帮助
+
+JF 提供以下 Shell 命令：
+
+## 基础命令
+
+- !list_models: 列出所有可用模型
+- !list_agents: 列出所有 Agent
+- !switch_model <model_name>: 切换当前 Agent 使用的模型
+- !switch_agent <agent_name>: 切换当前 Channel 绑定的 Agent
+- !create_agent <name> <model>: 创建新 Agent
+- !bind_channel <channel_id> <agent_name>: 绑定 Channel 到 Agent
+- !list_channels: 列出 Channel 绑定
+
+## VOS 命令
+
+- ls [path]: 列出目录
+- read <path>: 读取文件
+- stat <path>: 查看文件信息
+- search <query>: 搜索文件
+- mount: 查看挂载点
+`), vos.PermRO)
+
+	v.Mount("/docs", docs)
+
+	// 挂载系统信息目录
+	system := mounts.NewMemFS(vos.PermRO)
+	system.AddFile("version.txt", []byte(`JF Version 1.0.0
+Build: 2024-02-15
+Go Version: 1.24.0
+`), vos.PermRO)
+
+	v.Mount("/system", system)
+
+	// 挂载临时目录（可写）
+	tmp := mounts.NewMemFS(vos.PermRW)
+	v.Mount("/tmp", tmp)
+
+	return v
+}
+
+// ExecuteShellCommand 执行 Shell 命令
+// 会自动在 PATH (/bin, /sbin, /tools) 中查找命令
+func (sc *ShellCommands) ExecuteShellCommand(ctx context.Context, command string) string {
+	// 直接用 shell 执行，Shell 会自动在 PATH 中查找命令
+	// 去掉命令前的 ! 前缀（因为 ! 不在命令名中）
+	command = strings.TrimPrefix(command, "!")
+	return sc.executeVOSCommand(ctx, command)
+}
+
+// executeVOSCommand 执行 VOS Shell 命令
+func (sc *ShellCommands) executeVOSCommand(ctx context.Context, command string) string {
+	shell := sc.v.Shell()
+	shell.Env.Set("PATH", "/bin:/sbin")
+	result := shell.Execute(ctx, command)
+	if result.Code != 0 {
+		return fmt.Sprintf("Error (exit code %d): %s", result.Code, result.Output)
+	}
+	return result.Output
+}
+
+// listModelsCmd 列出所有可用模型
+func (sc *ShellCommands) listModelsCmd(ctx context.Context, args []string, stdin string) (string, error) {
+	var sb strings.Builder
+	sb.WriteString("可用模型:\n")
+	for _, model := range sc.config.Models {
+		sb.WriteString(fmt.Sprintf("  - %s (%s/%s)\n", model.Name, model.Provider, model.Model))
+	}
+	return sb.String(), nil
+}
+
+// listAgentsCmd 列出所有 Agent
+func (sc *ShellCommands) listAgentsCmd(ctx context.Context, args []string, stdin string) (string, error) {
+	var sb strings.Builder
+	sb.WriteString("可用 Agent:\n")
+	for _, agent := range sc.agentMgr.ListAgents() {
+		sb.WriteString(fmt.Sprintf("  - %s (model: %s)\n", agent.Name, agent.ModelName))
+	}
+	return sb.String(), nil
+}
+
+// switchModelCmd 切换模型
+func (sc *ShellCommands) switchModelCmd(ctx context.Context, args []string, stdin string) (string, error) {
+	if len(args) < 1 {
+		return "用法: !switch_model <model_name>", nil
+	}
+
+	modelName := args[0]
+	modelConfig := sc.config.GetModel(modelName)
+	if modelConfig == nil {
+		return fmt.Sprintf("模型不存在: %s", modelName), nil
+	}
+
+	// 创建新的 LLM 客户端
+	client, err := sc.providerMgr.CreateClient(modelConfig)
+	if err != nil {
+		return fmt.Sprintf("创建客户端失败: %v", err), nil
+	}
+
+	// 更新所有 Agent 的模型
+	for _, agent := range sc.agentMgr.ListAgents() {
+		agent.SwitchModel(client)
+	}
+
+	return fmt.Sprintf("已切换到模型: %s", modelName), nil
+}
+
+// switchAgentCmd 切换 Agent
+func (sc *ShellCommands) switchAgentCmd(ctx context.Context, args []string, stdin string) (string, error) {
+	if len(args) < 1 {
+		return "用法: !switch_agent <agent_name>", nil
+	}
+
+	agentName := args[0]
+	_, ok := sc.agentMgr.GetAgent(agentName)
+	if !ok {
+		return fmt.Sprintf("Agent 不存在: %s", agentName), nil
+	}
+
+	// 这里需要知道 channel_id，暂时返回提示
+	return fmt.Sprintf("请使用 !bind_channel <channel_id> %s 来绑定", agentName), nil
+}
+
+// createAgentCmd 创建新 Agent
+func (sc *ShellCommands) createAgentCmd(ctx context.Context, args []string, stdin string) (string, error) {
+	if len(args) < 2 {
+		return "用法: !create_agent <name> <model_name>", nil
+	}
+
+	name := args[0]
+	modelName := args[1]
+
+	// 检查模型是否存在
+	modelConfig := sc.config.GetModel(modelName)
+	if modelConfig == nil {
+		return fmt.Sprintf("模型不存在: %s", modelName), nil
+	}
+
+	// 创建 LLM 客户端
+	client, err := sc.providerMgr.CreateClient(modelConfig)
+	if err != nil {
+		return fmt.Sprintf("创建客户端失败: %v", err), nil
+	}
+
+	// 创建 Agent
+	agent := NewAgent(sc.v, name, modelName, "你是一个智能助手。", client)
+	agent.Reset()
+
+	// 注册 Agent
+	sc.agentMgr.RegisterAgent(agent)
+
+	// 保存配置
+	sc.config.AddAgent(AgentConfig{
+		Name:         name,
+		ModelName:    modelName,
+		SystemPrompt: "你是一个智能助手。",
+	})
+	SaveConfig(sc.config)
+
+	return fmt.Sprintf("已创建 Agent: %s (model: %s)", name, modelName), nil
+}
+
+// bindChannelCmd 绑定 Channel 到 Agent
+func (sc *ShellCommands) bindChannelCmd(ctx context.Context, args []string, stdin string) (string, error) {
+	if len(args) < 2 {
+		return "用法: !bind_channel <channel_id> <agent_name>", nil
+	}
+
+	channelID := args[0]
+	agentName := args[1]
+
+	// 检查 Agent 是否存在
+	_, ok := sc.agentMgr.GetAgent(agentName)
+	if !ok {
+		return fmt.Sprintf("Agent 不存在: %s", agentName), nil
+	}
+
+	// 绑定
+	sc.agentMgr.BindChannel(channelID, agentName)
+	sc.config.BindChannel(channelID, agentName)
+	SaveConfig(sc.config)
+
+	return fmt.Sprintf("已将 Channel %s 绑定到 Agent: %s", channelID, agentName), nil
+}
+
+// listChannelsCmd 列出 Channel 绑定
+func (sc *ShellCommands) listChannelsCmd(ctx context.Context, args []string, stdin string) (string, error) {
+	var sb strings.Builder
+	sb.WriteString("Channel 绑定:\n")
+	bindings := sc.agentMgr.ListChannelBindings()
+	if len(bindings) == 0 {
+		sb.WriteString("  (无绑定)\n")
+	} else {
+		for channelID, agentName := range bindings {
+			sb.WriteString(fmt.Sprintf("  %s -> %s\n", channelID, agentName))
+		}
+	}
+	return sb.String(), nil
+}
+
+// addModelCmd 添加模型（交互式引导）
+func (sc *ShellCommands) addModelCmd(ctx context.Context, args []string, stdin string) (string, error) {
+	return "请使用交互式配置添加模型: 运行程序后按提示操作", nil
+}

@@ -128,8 +128,8 @@ func TestNewShell(t *testing.T) {
 	if s.vos != v {
 		t.Error("shell not bound to v")
 	}
-	if s.cwd != "/" {
-		t.Errorf("cwd = %q, want /", s.cwd)
+	if s.Cwd() != "/" {
+		t.Errorf("cwd = %q, want /", s.Cwd())
 	}
 }
 
@@ -161,19 +161,19 @@ func TestShellCd(t *testing.T) {
 		if result.Code != 0 {
 			t.Errorf("code = %d, want 0", result.Code)
 		}
-		if s.cwd != "/mem" {
-			t.Errorf("cwd = %q, want /mem", s.cwd)
+		if s.Cwd() != "/mem" {
+			t.Errorf("cwd = %q, want /mem", s.Cwd())
 		}
 	})
 
 	t.Run("用户想要返回根目录", func(t *testing.T) {
-		s.cwd = "/mem"
+		s.setCwd("/mem")
 		result := s.Execute(ctx, "cd")
 		if result.Code != 0 {
 			t.Errorf("code = %d, want 0", result.Code)
 		}
-		if s.cwd != "/" {
-			t.Errorf("cwd = %q, want /", s.cwd)
+		if s.Cwd() != "/" {
+			t.Errorf("cwd = %q, want /", s.Cwd())
 		}
 	})
 }
@@ -245,7 +245,7 @@ func TestShellAbsPath(t *testing.T) {
 
 	t.Run("用户在子目录中使用相对路径", func(t *testing.T) {
 		userStory := "用户当前在/mem目录下，使用相对路径访问文件"
-		s.cwd = "/mem"
+		s.setCwd("/mem")
 		if s.absPath("file") != "/mem/file" {
 			t.Errorf("%s: absPath(file) = %q, want /mem/file", userStory, s.absPath("file"))
 		}

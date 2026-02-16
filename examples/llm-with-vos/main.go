@@ -43,7 +43,7 @@ func main() {
 	v := setupDemoVOS()
 	shell := v.Shell()
 	// PATH 包含 /bin（系统命令）和 /tools（自定义工具），便于解析 ls、greet 等
-	shell.SetPath([]string{"/bin", "/tools"})
+	shell.Env.Set("PATH", "/bin:/tools")
 	ctx := context.Background()
 
 	// 4. 创建工具定义
