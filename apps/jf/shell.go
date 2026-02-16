@@ -93,8 +93,17 @@ func (sc *ShellCommands) registerAdminCommands() {
 }
 
 // SetupShellVOS 设置用于 Shell 命令的 VOS
-func SetupShellVOS() *vos.VirtualOS {
+// user 参数指定当前用户，函数会检查 /home/<user>/ 目录是否存在，不存在则报错
+func SetupShellVOS(user string) (*vos.VirtualOS, error) {
 	v := vos.New()
+
+	// 检查用户目录是否存在
+	if user != "" {
+		homeDir := filepath.Join(getConfigDir(), "home", user)
+		if _, err := os.Stat(homeDir); err != nil {
+			return nil, fmt.Errorf("user home directory /home/%s/ does not exist: %v", user, err)
+		}
+	}
 
 	// 挂载文档目录（内存文件系统）
 	docs := mounts.NewMemFS(vos.PermRW)
@@ -136,19 +145,15 @@ Go Version: 1.24.0
 	tmp := mounts.NewMemFS(vos.PermRW)
 	v.Mount("/tmp", tmp)
 
-	// 挂载用户目录 .jf/home 到 /home
-	homeDir := filepath.Join(getConfigDir(), "home")
-	if _, err := os.Stat(homeDir); err != nil {
-		// 如果目录不存在，创建它
-		if err := os.MkdirAll(homeDir, 0755); err != nil {
-			fmt.Printf("[Warning] Failed to create home directory %s: %v\n", homeDir, err)
+	// 挂载用户目录 .jf/home/<user> 到 /home
+	if user != "" {
+		homeDir := filepath.Join(getConfigDir(), "home", user)
+		if _, err := os.Stat(homeDir); err == nil {
+			v.Mount("/home", mounts.NewLocalFS(homeDir, vos.PermRW))
 		}
 	}
-	if _, err := os.Stat(homeDir); err == nil {
-		v.Mount("/home", mounts.NewLocalFS(homeDir, vos.PermRW))
-	}
 
-	return v
+	return v, nil
 }
 
 // ExecuteShellCommand 执行 Shell 命令

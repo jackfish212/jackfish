@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -49,6 +50,11 @@ func main() {
 		}
 	}
 
+	// 检查 agent name 是否有重复
+	if err := checkDuplicateAgentNames(cfg); err != nil {
+		log.Fatalf("Config error: %v", err)
+	}
+
 	// 读取飞书配置（命令行 flag > 环境变量 > 配置文件）
 	feishuConfig := getFeishuConfig(cfg)
 
@@ -66,8 +72,17 @@ func main() {
 	// 创建 Provider 管理器
 	providerMgr := NewProviderManager()
 
+	// 获取默认用户（使用第一个 agent 的 name，如果没有 agent 则使用 "main"）
+	defaultUser := "main"
+	if len(cfg.Agents) > 0 {
+		defaultUser = cfg.Agents[0].Name
+	}
+
 	// 设置 VOS
-	v := SetupShellVOS()
+	v, err := SetupShellVOS(defaultUser)
+	if err != nil {
+		log.Fatalf("Failed to setup VOS: %v", err)
+	}
 
 	// 创建 Agent 管理器
 	agentMgr := NewAgentManager()
@@ -238,4 +253,22 @@ func runWebSocketMode(client *channels.FeishuClient) {
 	log.Println("[Stopping] Shutting down...")
 	client.Stop()
 	log.Println("[Stopped] Bye!")
+}
+
+// checkDuplicateAgentNames 检查配置中 agent name 是否有重复
+func checkDuplicateAgentNames(cfg *config.Config) error {
+	seen := make(map[string]bool)
+	var duplicates []string
+
+	for _, agent := range cfg.Agents {
+		if seen[agent.Name] {
+			duplicates = append(duplicates, agent.Name)
+		}
+		seen[agent.Name] = true
+	}
+
+	if len(duplicates) > 0 {
+		return errors.New("duplicate agent names found: " + strings.Join(duplicates, ", "))
+	}
+	return nil
 }
