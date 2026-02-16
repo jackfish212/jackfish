@@ -17,7 +17,7 @@ endif
 # Platform settings
 PLATFORMS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64
 
-.PHONY: all clean build jackfish-cli llm-with-vos lark-ping-pong lark-with-agent-vos examples help
+.PHONY: all clean build jackfish-cli jf llm-with-vos lark-ping-pong lark-with-agent-vos examples help
 
 # Default target
 all: build
@@ -32,8 +32,14 @@ jackfish-cli: $(BIN_DIR)
 	@$(GO) build $(GOFLAGS) -o $(BIN_DIR)/jackfish-cli$(EXE) ./apps/jackfish-cli/main.go
 	@echo "Built $(BIN_DIR)/jackfish-cli$(EXE)"
 
+# Build jf (JF 常驻程序)
+jf: $(BIN_DIR)
+	@echo "Building jf..."
+	@$(GO) build $(GOFLAGS) -o $(BIN_DIR)/jf$(EXE) ./apps/jf
+	@echo "Built $(BIN_DIR)/jf$(EXE)"
+
 # Build all
-build: jackfish-cli examples
+build: jackfish-cli jf examples
 
 # Build llm-with-vos example
 llm-with-vos: $(BIN_DIR)
@@ -77,6 +83,10 @@ clean:
 run: jackfish-cli
 	@$(BIN_DIR)/jackfish-cli$(EXE) $(ARGS)
 
+# Run jf (JF 常驻程序)
+run-jf: jf
+	@$(BIN_DIR)/jf$(EXE) $(JF_ARGS)
+
 # Install to GOPATH/bin
 install:
 	@echo "Installing jackfish-cli..."
@@ -91,8 +101,9 @@ help:
 	@echo ""
 	@echo "Targets:"
 	@echo "  all                 - Build all (default)"
-	@echo "  build               - Build jackfish-cli and examples for current platform"
+	@echo "  build               - Build jackfish-cli, jf and examples for current platform"
 	@echo "  jackfish-cli        - Build jackfish-cli"
+	@echo "  jf                 - Build jf (JF 常驻程序)"
 	@echo "  examples            - Build all examples"
 	@echo "  llm-with-vos        - Build llm-with-vos example"
 	@echo "  lark-ping-pong      - Build lark-ping-pong example"
@@ -100,12 +111,15 @@ help:
 	@echo "  build-all           - Build for multiple platforms"
 	@echo "  clean               - Remove build artifacts"
 	@echo "  run                 - Build and run jackfish-cli (use ARGS='...' for args)"
+	@echo "  run-jf             - Build and run jf (use JF_ARGS='...' for args)"
 	@echo "  install             - Install to GOPATH/bin"
 	@echo "  help                - Show this help message"
 	@echo ""
 	@echo "Examples:"
 	@echo "  make build"
 	@echo "  make run ARGS='-i'"
+	@echo "  make jf"
+	@echo "  make run-jf JF_ARGS='--config ./jf.json'"
 	@echo "  make llm-with-vos"
 	@echo "  make lark-ping-pong"
 	@echo "  make lark-with-agent-vos"

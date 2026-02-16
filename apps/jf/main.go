@@ -38,9 +38,9 @@ func main() {
 		config = DefaultConfig()
 	}
 
-	// 检查是否有模型配置
+	// 检查是否有协议配置
 	if !config.HasModels() {
-		fmt.Println("【首次启动】未找到模型配置，进入交互式配置...")
+		fmt.Println("【首次启动】未找到协议配置，进入交互式配置...")
 		reader := bufio.NewReader(os.Stdin)
 		config, err = InteractiveConfig(config, reader)
 		if err != nil {
@@ -73,22 +73,22 @@ func main() {
 
 	// 从配置创建 Agent
 	for _, agentConfig := range config.Agents {
-		modelConfig := config.GetModel(agentConfig.ModelName)
-		if modelConfig == nil {
-			log.Printf("[Warning] Model not found for agent %s: %s", agentConfig.Name, agentConfig.ModelName)
+		protocolConfig := config.GetProtocol(agentConfig.Provider)
+		if protocolConfig == nil {
+			log.Printf("[Warning] Protocol not found for agent %s: %s", agentConfig.Name, agentConfig.Provider)
 			continue
 		}
 
-		client, err := providerMgr.CreateClient(modelConfig)
+		client, err := providerMgr.CreateClient(protocolConfig)
 		if err != nil {
 			log.Printf("[Warning] Failed to create LLM client for agent %s: %v", agentConfig.Name, err)
 			continue
 		}
 
-		agent := NewAgent(v, agentConfig.Name, agentConfig.ModelName, agentConfig.SystemPrompt, client)
+		agent := NewAgent(v, agentConfig.Name, agentConfig.Provider, agentConfig.SystemPrompt, client)
 		agent.Reset()
 		agentMgr.RegisterAgent(agent)
-		log.Printf("[Info] Registered agent: %s (model: %s)", agentConfig.Name, agentConfig.ModelName)
+		log.Printf("[Info] Registered agent: %s (provider: %s)", agentConfig.Name, agentConfig.Provider)
 	}
 
 	// 如果没有 Agent，创建默认 Agent
@@ -97,15 +97,15 @@ func main() {
 		if defaultModel != nil {
 			client, err := providerMgr.CreateClient(defaultModel)
 			if err == nil {
-				agent := NewAgent(v, "main", defaultModel.Name, "你是一个智能助手。", client)
+				agent := NewAgent(v, "main", defaultModel.Provider, "你是一个智能助手。", client)
 				agent.Reset()
 				agentMgr.RegisterAgent(agent)
-				log.Printf("[Info] Created default agent: main (model: %s)", defaultModel.Name)
+				log.Printf("[Info] Created default agent: main (provider: %s)", defaultModel.Provider)
 
 				// 保存配置
 				config.AddAgent(AgentConfig{
 					Name:         "main",
-					ModelName:    defaultModel.Name,
+					Provider:     defaultModel.Provider,
 					SystemPrompt: "你是一个智能助手。",
 				})
 				SaveConfig(config)

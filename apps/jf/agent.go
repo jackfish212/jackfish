@@ -13,7 +13,7 @@ import (
 // Agent LLM Agent
 type Agent struct {
 	Name         string
-	ModelName    string
+	Provider     string
 	SystemPrompt string
 
 	v        *vos.VirtualOS
@@ -25,13 +25,13 @@ type Agent struct {
 }
 
 // NewAgent 创建新的 Agent
-func NewAgent(v *vos.VirtualOS, name string, modelName string, systemPrompt string, llmClient llm.Client) *Agent {
+func NewAgent(v *vos.VirtualOS, name string, provider string, systemPrompt string, llmClient llm.Client) *Agent {
 	shell := v.Shell()
 	shell.Env.Set("PATH", "/bin:/tools")
 
 	return &Agent{
 		Name:         name,
-		ModelName:    modelName,
+		Provider:     provider,
 		SystemPrompt: systemPrompt,
 		v:            v,
 		shell:        shell,
@@ -73,7 +73,7 @@ func (a *Agent) Process(ctx context.Context, userMessage string, outputChan chan
 		copy(messages, a.messages)
 		a.msgMu.Unlock()
 
-		req := llm.NewChatRequest(a.ModelName, messages).WithTools(a.tools)
+		req := llm.NewChatRequest(a.Provider, messages).WithTools(a.tools)
 
 		// 使用非流式输出
 		resp, err := a.llm.Chat(ctx, req)

@@ -147,7 +147,7 @@ func (sc *ShellCommands) listModelsCmd(ctx context.Context, args []string, stdin
 	var sb strings.Builder
 	sb.WriteString("可用模型:\n")
 	for _, model := range sc.config.Models {
-		sb.WriteString(fmt.Sprintf("  - %s (%s/%s)\n", model.Name, model.Provider, model.Model))
+		sb.WriteString(fmt.Sprintf("  - %s (%s/%s)\n", model.Provider, model.Protocol, model.Model))
 	}
 	return sb.String(), nil
 }
@@ -157,35 +157,35 @@ func (sc *ShellCommands) listAgentsCmd(ctx context.Context, args []string, stdin
 	var sb strings.Builder
 	sb.WriteString("可用 Agent:\n")
 	for _, agent := range sc.agentMgr.ListAgents() {
-		sb.WriteString(fmt.Sprintf("  - %s (model: %s)\n", agent.Name, agent.ModelName))
+		sb.WriteString(fmt.Sprintf("  - %s (provider: %s)\n", agent.Name, agent.Provider))
 	}
 	return sb.String(), nil
 }
 
-// switchModelCmd 切换模型
+// switchModelCmd 切换协议
 func (sc *ShellCommands) switchModelCmd(ctx context.Context, args []string, stdin string) (string, error) {
 	if len(args) < 1 {
-		return "用法: !switch_model <model_name>", nil
+		return "用法: !switch_model <provider_name>", nil
 	}
 
-	modelName := args[0]
-	modelConfig := sc.config.GetModel(modelName)
-	if modelConfig == nil {
-		return fmt.Sprintf("模型不存在: %s", modelName), nil
+	providerName := args[0]
+	protocolConfig := sc.config.GetProtocol(providerName)
+	if protocolConfig == nil {
+		return fmt.Sprintf("协议不存在: %s", providerName), nil
 	}
 
 	// 创建新的 LLM 客户端
-	client, err := sc.providerMgr.CreateClient(modelConfig)
+	client, err := sc.providerMgr.CreateClient(protocolConfig)
 	if err != nil {
 		return fmt.Sprintf("创建客户端失败: %v", err), nil
 	}
 
-	// 更新所有 Agent 的模型
+	// 更新所有 Agent 的协议
 	for _, agent := range sc.agentMgr.ListAgents() {
 		agent.SwitchModel(client)
 	}
 
-	return fmt.Sprintf("已切换到模型: %s", modelName), nil
+	return fmt.Sprintf("已切换到协议: %s", providerName), nil
 }
 
 // switchAgentCmd 切换 Agent
@@ -207,26 +207,26 @@ func (sc *ShellCommands) switchAgentCmd(ctx context.Context, args []string, stdi
 // createAgentCmd 创建新 Agent
 func (sc *ShellCommands) createAgentCmd(ctx context.Context, args []string, stdin string) (string, error) {
 	if len(args) < 2 {
-		return "用法: !create_agent <name> <model_name>", nil
+		return "用法: !create_agent <name> <provider_name>", nil
 	}
 
 	name := args[0]
-	modelName := args[1]
+	providerName := args[1]
 
-	// 检查模型是否存在
-	modelConfig := sc.config.GetModel(modelName)
-	if modelConfig == nil {
-		return fmt.Sprintf("模型不存在: %s", modelName), nil
+	// 检查协议是否存在
+	protocolConfig := sc.config.GetProtocol(providerName)
+	if protocolConfig == nil {
+		return fmt.Sprintf("协议不存在: %s", providerName), nil
 	}
 
 	// 创建 LLM 客户端
-	client, err := sc.providerMgr.CreateClient(modelConfig)
+	client, err := sc.providerMgr.CreateClient(protocolConfig)
 	if err != nil {
 		return fmt.Sprintf("创建客户端失败: %v", err), nil
 	}
 
 	// 创建 Agent
-	agent := NewAgent(sc.v, name, modelName, "你是一个智能助手。", client)
+	agent := NewAgent(sc.v, name, providerName, "你是一个智能助手。", client)
 	agent.Reset()
 
 	// 注册 Agent
@@ -235,12 +235,12 @@ func (sc *ShellCommands) createAgentCmd(ctx context.Context, args []string, stdi
 	// 保存配置
 	sc.config.AddAgent(AgentConfig{
 		Name:         name,
-		ModelName:    modelName,
+		Provider:     providerName,
 		SystemPrompt: "你是一个智能助手。",
 	})
 	SaveConfig(sc.config)
 
-	return fmt.Sprintf("已创建 Agent: %s (model: %s)", name, modelName), nil
+	return fmt.Sprintf("已创建 Agent: %s (provider: %s)", name, providerName), nil
 }
 
 // bindChannelCmd 绑定 Channel 到 Agent

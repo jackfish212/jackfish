@@ -16,25 +16,25 @@ import (
 
 // Config JF 应用配置
 type Config struct {
-	Models   []ModelConfig          `json:"models"`   // 模型配置列表
+	Models   []ProtocolConfig       `json:"models"`   // 模型配置列表
 	Agents   []AgentConfig          `json:"agents"`   // Agent 配置列表
 	Channels map[string]string      `json:"channels"` // channel_id -> agent_name 映射
 	Feishu   FeishuConfig          `json:"feishu"`   // 飞书配置
 }
 
-// ModelConfig 模型配置
-type ModelConfig struct {
-	Name      string `json:"name"`      // 模型名称
-	Provider  string `json:"provider"`  // provider: openai, anthropic
-	APIKey    string `json:"api_key"`  // API Key
-	BaseURL   string `json:"base_url"` // 自定义 Base URL（可选）
-	Model     string `json:"model"`    // 模型名称
+// ProtocolConfig 协议配置
+type ProtocolConfig struct {
+	Provider string `json:"provider"`  // provider 名称
+	Protocol string `json:"protocol"`  // 协议类型: openai, anthropic
+	APIKey   string `json:"api_key"`  // API Key
+	BaseURL  string `json:"base_url"` // 自定义 Base URL（可选）
+	Model    string `json:"model"`    // 模型名称
 }
 
 // AgentConfig Agent 配置
 type AgentConfig struct {
 	Name         string `json:"name"`         // Agent 名称
-	ModelName    string `json:"model_name"`  // 使用的模型名称
+	Provider     string `json:"provider"`    // 使用的 provider 名称
 	SystemPrompt string `json:"system_prompt"` // System prompt
 }
 
@@ -49,7 +49,7 @@ type FeishuConfig struct {
 // DefaultConfig 返回默认配置
 func DefaultConfig() *Config {
 	return &Config{
-		Models:   []ModelConfig{},
+		Models:   []ProtocolConfig{},
 		Agents:   []AgentConfig{},
 		Channels: make(map[string]string),
 		Feishu:   FeishuConfig{},
@@ -121,10 +121,10 @@ func (c *Config) HasModels() bool {
 	return len(c.Models) > 0
 }
 
-// GetModel 根据名称获取模型配置
-func (c *Config) GetModel(name string) *ModelConfig {
+// GetProtocol 根据名称获取协议配置
+func (c *Config) GetProtocol(name string) *ProtocolConfig {
 	for i := range c.Models {
-		if c.Models[i].Name == name {
+		if c.Models[i].Provider == name {
 			return &c.Models[i]
 		}
 	}
@@ -132,7 +132,7 @@ func (c *Config) GetModel(name string) *ModelConfig {
 }
 
 // GetDefaultModel 获取默认模型（第一个）
-func (c *Config) GetDefaultModel() *ModelConfig {
+func (c *Config) GetDefaultModel() *ProtocolConfig {
 	if len(c.Models) > 0 {
 		return &c.Models[0]
 	}
@@ -157,16 +157,16 @@ func (c *Config) GetDefaultAgent() *AgentConfig {
 	return nil
 }
 
-// AddModel 添加模型配置
-func (c *Config) AddModel(model ModelConfig) {
+// AddProtocol 添加协议配置
+func (c *Config) AddProtocol(protocol ProtocolConfig) {
 	// 检查是否已存在
 	for i := range c.Models {
-		if c.Models[i].Name == model.Name {
-			c.Models[i] = model
+		if c.Models[i].Provider == protocol.Provider {
+			c.Models[i] = protocol
 			return
 		}
 	}
-	c.Models = append(c.Models, model)
+	c.Models = append(c.Models, protocol)
 }
 
 // AddAgent 添加 Agent 配置
@@ -226,16 +226,16 @@ func InteractiveConfig(cfg *Config, reader *bufio.Reader) (*Config, error) {
 		EncryptKey:       encryptKey,
 	}
 
-	// 2. 配置模型
+	// 2. 配置协议
 	fmt.Println()
-	fmt.Println("【模型配置】")
+	fmt.Println("【协议配置】")
 
 	if len(cfg.Models) > 0 {
-		fmt.Println("已有模型配置:")
-		for _, m := range cfg.Models {
-			fmt.Printf("  - %s (%s/%s)\n", m.Name, m.Provider, m.Model)
+		fmt.Println("已有协议配置:")
+		for _, p := range cfg.Models {
+			fmt.Printf("  - %s (%s/%s)\n", p.Provider, p.Protocol, p.Model)
 		}
-		fmt.Print("是否添加新模型? (y/n): ")
+		fmt.Print("是否添加新协议? (y/n): ")
 		confirm, _ := reader.ReadString('\n')
 		confirm = strings.TrimSpace(confirm)
 		if strings.ToLower(confirm) != "y" && strings.ToLower(confirm) != "yes" {
@@ -245,19 +245,19 @@ func InteractiveConfig(cfg *Config, reader *bufio.Reader) (*Config, error) {
 
 	for {
 		fmt.Println()
-		fmt.Println("添加新模型:")
-		fmt.Print("  模型名称 (用于标识, 如 openai-default): ")
-		modelName, _ := reader.ReadString('\n')
-		modelName = strings.TrimSpace(modelName)
-		if modelName == "" {
+		fmt.Println("添加新协议:")
+		fmt.Print("  Provider 名称 (用于标识, 如 glm-5): ")
+		providerName, _ := reader.ReadString('\n')
+		providerName = strings.TrimSpace(providerName)
+		if providerName == "" {
 			break
 		}
 
-		fmt.Print("  Provider (openai/anthropic): ")
-		provider, _ := reader.ReadString('\n')
-		provider = strings.TrimSpace(provider)
-		if provider != "openai" && provider != "anthropic" {
-			fmt.Println("  错误: provider 必须是 openai 或 anthropic")
+		fmt.Print("  Protocol (openai/anthropic): ")
+		protocol, _ := reader.ReadString('\n')
+		protocol = strings.TrimSpace(protocol)
+		if protocol != "openai" && protocol != "anthropic" {
+			fmt.Println("  错误: protocol 必须是 openai 或 anthropic")
 			continue
 		}
 
@@ -265,7 +265,7 @@ func InteractiveConfig(cfg *Config, reader *bufio.Reader) (*Config, error) {
 		apiKey, _ := reader.ReadString('\n')
 		apiKey = strings.TrimSpace(apiKey)
 
-		fmt.Print("  模型名称 (如 gpt-4o, claude-sonnet-4-20250514): ")
+		fmt.Print("  模型名称 (如 gpt-4o, glm-5): ")
 		model, _ := reader.ReadString('\n')
 		model = strings.TrimSpace(model)
 
@@ -276,7 +276,7 @@ func InteractiveConfig(cfg *Config, reader *bufio.Reader) (*Config, error) {
 		// 验证配置
 		fmt.Println("  验证配置...")
 		testConfig := &llm.ProviderConfig{
-			Provider: provider,
+			Provider: protocol,
 			APIKey:   apiKey,
 			BaseURL:  baseURL,
 			Model:    model,
@@ -285,9 +285,9 @@ func InteractiveConfig(cfg *Config, reader *bufio.Reader) (*Config, error) {
 		var testClient llm.Client
 		var err error
 
-		if provider == "openai" {
+		if protocol == "openai" {
 			testClient, err = openai.New(testConfig)
-		} else if provider == "anthropic" {
+		} else if protocol == "anthropic" {
 			testClient, err = anthropic.New(testConfig)
 		}
 
@@ -317,15 +317,15 @@ func InteractiveConfig(cfg *Config, reader *bufio.Reader) (*Config, error) {
 			}
 		}
 
-		cfg.AddModel(ModelConfig{
-			Name:     modelName,
-			Provider: provider,
+		cfg.AddProtocol(ProtocolConfig{
+			Provider: providerName,
+			Protocol: protocol,
 			APIKey:   apiKey,
 			BaseURL:  baseURL,
 			Model:    model,
 		})
 
-		fmt.Print("  继续添加模型? (y/n): ")
+		fmt.Print("  继续添加协议? (y/n): ")
 		more, _ := reader.ReadString('\n')
 		more = strings.TrimSpace(more)
 		if strings.ToLower(more) != "y" && strings.ToLower(more) != "yes" {
@@ -341,14 +341,14 @@ agentConfig:
 	if len(cfg.Agents) > 0 {
 		fmt.Println("已有 Agent:")
 		for _, a := range cfg.Agents {
-			fmt.Printf("  - %s (model: %s)\n", a.Name, a.ModelName)
+			fmt.Printf("  - %s (provider: %s)\n", a.Name, a.Provider)
 		}
 	} else {
 		// 创建默认 Agent
-		if defaultModel := cfg.GetDefaultModel(); defaultModel != nil {
+		if defaultProtocol := cfg.GetDefaultModel(); defaultProtocol != nil {
 			cfg.AddAgent(AgentConfig{
 				Name:         "main",
-				ModelName:    defaultModel.Name,
+				Provider:     defaultProtocol.Provider,
 				SystemPrompt: "你是一个智能助手，可以帮助用户完成各种任务。",
 			})
 			fmt.Println("已创建默认 Agent: main")

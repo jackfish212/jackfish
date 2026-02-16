@@ -9,7 +9,7 @@ import (
 
 // ProviderManager LLM Provider 管理器
 type ProviderManager struct {
-	clients map[string]llm.Client // modelName -> client
+	clients map[string]llm.Client // provider -> client
 }
 
 // NewProviderManager 创建 Provider 管理器
@@ -19,19 +19,19 @@ func NewProviderManager() *ProviderManager {
 	}
 }
 
-// CreateClient 为指定模型创建 LLM 客户端
-func (pm *ProviderManager) CreateClient(modelConfig *ModelConfig) (llm.Client, error) {
+// CreateClient 为指定协议创建 LLM 客户端
+func (pm *ProviderManager) CreateClient(protocolConfig *ProtocolConfig) (llm.Client, error) {
 	// 检查缓存
-	if client, ok := pm.clients[modelConfig.Name]; ok {
+	if client, ok := pm.clients[protocolConfig.Provider]; ok {
 		return client, nil
 	}
 
 	// 创建配置
 	config := &llm.ProviderConfig{
-		Provider: modelConfig.Provider,
-		APIKey:   modelConfig.APIKey,
-		BaseURL:  modelConfig.BaseURL,
-		Model:    modelConfig.Model,
+		Provider: protocolConfig.Protocol,
+		APIKey:   protocolConfig.APIKey,
+		BaseURL:  protocolConfig.BaseURL,
+		Model:    protocolConfig.Model,
 	}
 
 	// 创建客户端
@@ -41,20 +41,20 @@ func (pm *ProviderManager) CreateClient(modelConfig *ModelConfig) (llm.Client, e
 	}
 
 	// 缓存客户端
-	pm.clients[modelConfig.Name] = client
+	pm.clients[protocolConfig.Provider] = client
 
 	return client, nil
 }
 
 // GetClient 获取已创建的客户端
-func (pm *ProviderManager) GetClient(modelName string) (llm.Client, bool) {
-	client, ok := pm.clients[modelName]
+func (pm *ProviderManager) GetClient(providerName string) (llm.Client, bool) {
+	client, ok := pm.clients[providerName]
 	return client, ok
 }
 
 // RemoveClient 移除客户端缓存
-func (pm *ProviderManager) RemoveClient(modelName string) {
-	delete(pm.clients, modelName)
+func (pm *ProviderManager) RemoveClient(providerName string) {
+	delete(pm.clients, providerName)
 }
 
 // ListProviders 列出所有支持的 provider
