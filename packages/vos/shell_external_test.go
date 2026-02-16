@@ -192,6 +192,69 @@ func TestShellCdWithBuiltins(t *testing.T) {
 	}
 }
 
+// TestShellLsFormat 验证 ls 和 ls -l 输出格式不同。
+// 用户故事：用户希望 ls 显示简洁文件名，ls -l 显示详细信息（权限、大小等）。
+func TestShellLsFormat(t *testing.T) {
+	ctx := context.Background()
+	v := vos.New()
+	mem := mounts.NewMemFS(vos.PermRW)
+	mem.AddFile("test.txt", []byte("hello"), vos.PermRO)
+	mem.AddFile(".hidden", []byte("secret"), vos.PermRO)
+	mem.AddDir("subdir")
+	if err := v.Mount("/mem", mem); err != nil {
+		t.Fatal(err)
+	}
+	s := v.Shell()
+
+	// ls 只显示文件名，空格分隔，不换行
+	result := s.Execute(ctx, "ls /mem")
+	if result.Code != 0 {
+		t.Fatalf("ls failed: %s", result.Output)
+	}
+	// ls 不应该包含换行符（单行输出）
+	if strings.Contains(result.Output, "\n") {
+		t.Errorf("ls should not contain newline: %q", result.Output)
+	}
+	if !strings.Contains(result.Output, "test.txt") {
+		t.Errorf("ls should show filename: %s", result.Output)
+	}
+	// ls 不显示隐藏文件
+	if strings.Contains(result.Output, ".hidden") {
+		t.Errorf("ls should not show hidden files: %s", result.Output)
+	}
+
+	// ls -l 显示详细信息
+	result = s.Execute(ctx, "ls -l /mem")
+	if result.Code != 0 {
+		t.Fatalf("ls -l failed: %s", result.Output)
+	}
+	// 应该包含权限信息
+	if !strings.Contains(result.Output, "-r--") {
+		t.Errorf("ls -l should show permissions: %s", result.Output)
+	}
+
+	// ls -a 显示隐藏文件
+	result = s.Execute(ctx, "ls -a /mem")
+	if result.Code != 0 {
+		t.Fatalf("ls -a failed: %s", result.Output)
+	}
+	if !strings.Contains(result.Output, ".hidden") {
+		t.Errorf("ls -a should show hidden files: %s", result.Output)
+	}
+
+	// ls -la 显示所有文件的详细信息
+	result = s.Execute(ctx, "ls -la /mem")
+	if result.Code != 0 {
+		t.Fatalf("ls -la failed: %s", result.Output)
+	}
+	if !strings.Contains(result.Output, ".hidden") {
+		t.Errorf("ls -la should show hidden files: %s", result.Output)
+	}
+	if !strings.Contains(result.Output, "-r--") {
+		t.Errorf("ls -la should show permissions: %s", result.Output)
+	}
+}
+
 // TestShellLsWithFlags 验证 ls 命令解析 -l 和 -a 参数但不改变输出。
 // 用户故事：用户希望 ls 命令能够识别常见的 -l 和 -a 标志，但暂时只解析不改变行为。
 func TestShellLsWithFlags(t *testing.T) {
