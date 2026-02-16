@@ -61,7 +61,7 @@ type Config struct {
 	Models   []ProtocolConfig    `json:"models"`   // 模型配置列表
 	Agents   []AgentConfig       `json:"agents"`   // Agent 配置列表
 	Channels map[string]string   `json:"channels"` // channel_id -> agent_name 映射
-	Feishu   FeishuConfig       `json:"feishu"`   // 飞书配置
+	Feishu   FeishuApps         `json:"feishu"`   // 飞书多应用配置，app_id -> 配置
 }
 
 // ProtocolConfig 协议配置
@@ -90,13 +90,16 @@ type FeishuConfig struct {
 	EncryptKey        string `json:"encrypt_key"`
 }
 
+// FeishuApps 飞书多应用配置，app_id -> 配置
+type FeishuApps map[string]FeishuConfig
+
 // DefaultConfig 返回默认配置
 func DefaultConfig() *Config {
 	return &Config{
 		Models:   []ProtocolConfig{},
 		Agents:   []AgentConfig{},
 		Channels: make(map[string]string),
-		Feishu:   FeishuConfig{},
+		Feishu:   FeishuApps{},
 	}
 }
 
@@ -160,6 +163,11 @@ func LoadConfigFromPaths(paths []string) (*Config, error) {
 	// 确保 Channels 初始化
 	if cfg.Channels == nil {
 		cfg.Channels = make(map[string]string)
+	}
+
+	// 确保 Feishu 初始化
+	if cfg.Feishu == nil {
+		cfg.Feishu = make(FeishuApps)
 	}
 
 	// 为未设置 MaxTurns 的 Agent 设置默认值 20

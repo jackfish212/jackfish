@@ -36,7 +36,8 @@ type ShellCommands struct {
 }
 
 // NewShellCommands 创建 Shell 命令封装
-func NewShellCommands(v *vos.VirtualOS, agentMgr *AgentManager, providerMgr *ProviderManager, cfg *config.Config) *ShellCommands {
+// vosHomePath 是 VOS 中的用户 home 路径（如 /home/main），用于设置初始工作目录
+func NewShellCommands(v *vos.VirtualOS, vosHomePath string, agentMgr *AgentManager, providerMgr *ProviderManager, cfg *config.Config) *ShellCommands {
 	sc := &ShellCommands{
 		v:           v,
 		agentMgr:    agentMgr,
@@ -49,9 +50,13 @@ func NewShellCommands(v *vos.VirtualOS, agentMgr *AgentManager, providerMgr *Pro
 	sc.registerAdminCommands()
 	v.Mount("/sbin", sc.sbin)
 
-	// 将 /sbin 加入 Shell 的 PATH
+	// 设置 Shell 环境
 	shell := v.Shell()
 	shell.Env.Set("PATH", "/bin:/sbin:/tools")
+	// 设置初始工作目录为用户 home 目录
+	if vosHomePath != "" {
+		shell.Env.Set("CWD", vosHomePath)
+	}
 
 	return sc
 }
@@ -93,16 +98,28 @@ func (sc *ShellCommands) registerAdminCommands() {
 }
 
 // SetupShellVOS 设置用于 Shell 命令的 VOS
-// user 参数指定当前用户，函数会检查 /home/<user>/ 目录是否存在，不存在则报错
-func SetupShellVOS(user string) (*vos.VirtualOS, error) {
+// user 参数指定当前用户，函数会创建 /home/<user>/ 目录（如果不存在）
+// 返回 VOS 实例和 VOS 中的用户 home 路径（如 /home/main）
+func SetupShellVOS(user string) (*vos.VirtualOS, string, error) {
 	v := vos.New()
 
-	// 检查用户目录是否存在
+	// VOS 中的用户 home 路径
+	vosHomePath := ""
+
+	// 检查/创建用户目录
 	if user != "" {
 		homeDir := filepath.Join(getConfigDir(), "home", user)
 		if _, err := os.Stat(homeDir); err != nil {
-			return nil, fmt.Errorf("user home directory /home/%s/ does not exist: %v", user, err)
+			if os.IsNotExist(err) {
+				// 目录不存在，创建它
+				if err := os.MkdirAll(homeDir, 0755); err != nil {
+					return nil, "", fmt.Errorf("failed to create user home directory /home/%s/: %v", user, err)
+				}
+			} else {
+				return nil, "", fmt.Errorf("failed to access user home directory /home/%s/: %v", user, err)
+			}
 		}
+		vosHomePath = "/home/" + user
 	}
 
 	// 挂载文档目录（内存文件系统）
@@ -153,7 +170,7 @@ Go Version: 1.24.0
 		}
 	}
 
-	return v, nil
+	return v, vosHomePath, nil
 }
 
 // ExecuteShellCommand 执行 Shell 命令

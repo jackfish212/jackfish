@@ -37,11 +37,13 @@ func InteractiveConfig(cfg *config.Config, reader *bufio.Reader) (*config.Config
 	encryptKey, _ := reader.ReadString('\n')
 	encryptKey = strings.TrimSpace(encryptKey)
 
-	cfg.Feishu = config.FeishuConfig{
-		AppID:             appID,
-		AppSecret:         appSecret,
-		VerificationToken: verifyToken,
-		EncryptKey:        encryptKey,
+	cfg.Feishu = config.FeishuApps{
+		appID: {
+			AppID:             appID,
+			AppSecret:         appSecret,
+			VerificationToken: verifyToken,
+			EncryptKey:        encryptKey,
+		},
 	}
 
 	// 2. 配置协议

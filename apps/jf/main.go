@@ -56,17 +56,27 @@ func main() {
 	}
 
 	// 读取飞书配置（命令行 flag > 环境变量 > 配置文件）
-	feishuConfig := getFeishuConfig(cfg)
+	feishuConfigs := getFeishuConfigs(cfg)
 
-	// 创建飞书客户端
-	client, err := channels.NewFeishuClient(
-		feishuConfig.AppID,
-		feishuConfig.AppSecret,
-		feishuConfig.VerificationToken,
-		feishuConfig.EncryptKey,
-	)
-	if err != nil {
-		log.Fatalf("Failed to create Feishu client: %v", err)
+	// 为每个配置的 app_id 创建飞书客户端并启动监听
+	clients := make([]*channels.FeishuClient, 0, len(feishuConfigs))
+	for appID, feishuConfig := range feishuConfigs {
+		client, err := channels.NewFeishuClient(
+			feishuConfig.AppID,
+			feishuConfig.AppSecret,
+			feishuConfig.VerificationToken,
+			feishuConfig.EncryptKey,
+		)
+		if err != nil {
+			log.Printf("[Warning] Failed to create Feishu client for app_id %s: %v", appID, err)
+			continue
+		}
+		clients = append(clients, client)
+		log.Printf("[Info] Created Feishu client for app_id: %s", appID)
+	}
+
+	if len(clients) == 0 {
+		log.Fatal("No Feishu clients created. Please check your configuration.")
 	}
 
 	// 创建 Provider 管理器
@@ -79,7 +89,7 @@ func main() {
 	}
 
 	// 设置 VOS
-	v, err := SetupShellVOS(defaultUser)
+	v, vosHomePath, err := SetupShellVOS(defaultUser)
 	if err != nil {
 		log.Fatalf("Failed to setup VOS: %v", err)
 	}
@@ -136,50 +146,79 @@ func main() {
 	agentMgr.SetChannelAgentsFromConfig(cfg.Channels)
 
 	// 创建 Shell 命令封装
-	shellCmds := NewShellCommands(v, agentMgr, providerMgr, cfg)
+	shellCmds := NewShellCommands(v, vosHomePath, agentMgr, providerMgr, cfg)
 
-	// 创建消息路由器
-	router := NewMessageRouter(agentMgr, shellCmds, client)
+	// 为每个飞书客户端设置消息处理器并启动监听
+	// 交互模式只使用第一个客户端
+	var interactiveClient *channels.FeishuClient
+	for i, client := range clients {
+		// 创建消息路由器
+		router := NewMessageRouter(agentMgr, shellCmds, client)
 
-	// 设置消息处理器
-	client.SetMessageHandler(func(msg *channels.InboundMessage) {
-		router.HandleMessage(msg)
-	})
+		// 设置消息处理器
+		client.SetMessageHandler(func(msg *channels.InboundMessage) {
+			router.HandleMessage(msg)
+		})
+
+		if i == 0 {
+			interactiveClient = client
+		}
+
+		// 启动 WebSocket 监听（后台运行）
+		go func(c *channels.FeishuClient) {
+			ctx := context.Background()
+			if err := c.Start(ctx); err != nil {
+				log.Printf("[Warning] Failed to start Feishu client: %v", err)
+			}
+		}(client)
+	}
 
 	// 如果是交互模式
 	if *interactive || os.Getenv("FEISHU_OPEN_ID") != "" {
-		runInteractiveMode(client)
+		runInteractiveMode(interactiveClient)
 		return
 	}
 
-	// 运行 WebSocket 监听模式
-	runWebSocketMode(client)
+	// 运行 WebSocket 监听模式（等待所有客户端）
+	runWebSocketMode(clients)
 }
 
-// getFeishuConfig 获取飞书配置
-func getFeishuConfig(cfg *config.Config) config.FeishuConfig {
+// getFeishuConfigs 获取飞书配置（支持多 app_id）
+func getFeishuConfigs(cfg *config.Config) map[string]config.FeishuConfig {
+	result := make(map[string]config.FeishuConfig)
+
 	// 命令行 flag 优先
 	if *appID != "" {
-		return config.FeishuConfig{
+		result[*appID] = config.FeishuConfig{
 			AppID:             *appID,
 			AppSecret:         *appSecret,
 			VerificationToken: *verificationToken,
 			EncryptKey:        *encryptKey,
 		}
+		return result
 	}
 
 	// 环境变量
 	if os.Getenv("FEISHU_APP_ID") != "" {
-		return config.FeishuConfig{
+		result[os.Getenv("FEISHU_APP_ID")] = config.FeishuConfig{
 			AppID:             os.Getenv("FEISHU_APP_ID"),
 			AppSecret:         os.Getenv("FEISHU_APP_SECRET"),
 			VerificationToken: os.Getenv("FEISHU_VERIFY_TOKEN"),
 			EncryptKey:        os.Getenv("FEISHU_ENCRYPT_KEY"),
 		}
+		return result
 	}
 
 	// 使用配置文件
-	return cfg.Feishu
+	if cfg.Feishu != nil {
+		for appID, feishuConfig := range cfg.Feishu {
+			if feishuConfig.AppID != "" {
+				result[appID] = feishuConfig
+			}
+		}
+	}
+
+	return result
 }
 
 // runInteractiveMode 运行交互模式
@@ -234,16 +273,10 @@ func runInteractiveMode(client *channels.FeishuClient) {
 }
 
 // runWebSocketMode 运行 WebSocket 监听模式
-func runWebSocketMode(client *channels.FeishuClient) {
-	ctx := context.Background()
-
-	log.Printf("[Starting] WebSocket connection to Feishu...")
+func runWebSocketMode(clients []*channels.FeishuClient) {
+	log.Printf("[Starting] WebSocket connections to Feishu for %d app(s)...", len(clients))
 	log.Printf("[Info] Send a message to the bot to start chatting")
 	log.Printf("[Info] Press Ctrl+C to stop")
-
-	if err := client.Start(ctx); err != nil {
-		log.Fatalf("Failed to start WebSocket: %v", err)
-	}
 
 	// 等待中断信号
 	sigCh := make(chan os.Signal, 1)
@@ -251,7 +284,9 @@ func runWebSocketMode(client *channels.FeishuClient) {
 	<-sigCh
 
 	log.Println("[Stopping] Shutting down...")
-	client.Stop()
+	for _, client := range clients {
+		client.Stop()
+	}
 	log.Println("[Stopped] Bye!")
 }
 
