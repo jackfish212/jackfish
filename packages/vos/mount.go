@@ -164,6 +164,12 @@ type Searchable interface {
 	Search(ctx context.Context, query string, opts SearchOpts) ([]SearchResult, error)
 }
 
+// MountInfoProvider is implemented by providers that can describe themselves.
+type MountInfoProvider interface {
+	// MountInfo returns the provider's type name and extra info for the mount command.
+	MountInfo() (name, extra string)
+}
+
 // ---------------------------------------------------------------------------
 // Errors
 // ---------------------------------------------------------------------------

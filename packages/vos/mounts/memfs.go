@@ -225,3 +225,8 @@ func (f *memFile) toEntry(path string) *vos.Entry {
 		Meta:     f.meta,
 	}
 }
+
+// MountInfo implements vos.MountInfoProvider.
+func (fs *MemFS) MountInfo() (string, string) {
+	return "memfs", "in-memory"
+}

@@ -1,7 +1,9 @@
 package vos
 
 import (
+	"context"
 	"fmt"
+	"io"
 	"path"
 	"sort"
 	"strings"
@@ -12,6 +14,13 @@ import (
 type mountRecord struct {
 	path     string
 	provider Provider
+}
+
+// MountInfo holds detailed information about a mount point.
+type MountInfo struct {
+	Path        string    // VOS mount path
+	Provider    Provider  // the provider instance
+	Permissions string    // permission string (e.g., "rw", "ro", "rwx")
 }
 
 // MountTable manages all mount points and resolves arbitrary paths to the
@@ -166,6 +175,49 @@ func (t *MountTable) All() []string {
 		paths[i] = r.path
 	}
 	return paths
+}
+
+// AllInfo returns detailed information about all mount points.
+func (t *MountTable) AllInfo() []MountInfo {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+
+	infos := make([]MountInfo, len(t.records))
+	for i, r := range t.records {
+		infos[i] = MountInfo{
+			Path:     r.path,
+			Provider: r.provider,
+		}
+		// Determine permissions
+		switch {
+		case implementsWritable(r.provider) && implementsExecutable(r.provider):
+			infos[i].Permissions = "rwx"
+		case implementsReadable(r.provider) && implementsWritable(r.provider):
+			infos[i].Permissions = "rw-"
+		case implementsReadable(r.provider) && implementsExecutable(r.provider):
+			infos[i].Permissions = "r-x"
+		case implementsReadable(r.provider):
+			infos[i].Permissions = "r--"
+		default:
+			infos[i].Permissions = "---"
+		}
+	}
+	return infos
+}
+
+func implementsReadable(p Provider) bool {
+	_, ok := p.(interface{ Open(ctx context.Context, path string) (io.ReadCloser, error) })
+	return ok
+}
+
+func implementsWritable(p Provider) bool {
+	_, ok := p.(interface{ Write(ctx context.Context, path string, r io.Reader) error })
+	return ok
+}
+
+func implementsExecutable(p Provider) bool {
+	_, ok := p.(interface{ Exec(ctx context.Context, path string, args []string, stdin io.Reader) (io.ReadCloser, error) })
+	return ok
 }
 
 // CleanPath normalises a VOS path: forward-slashes, no trailing slash,

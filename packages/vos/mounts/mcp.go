@@ -631,3 +631,13 @@ func ParseCLIArgs(args []string, schema map[string]any) (map[string]any, error) 
 
 	return result, nil
 }
+
+// MountInfo implements vos.MountInfoProvider.
+func (p *MCPToolProvider) MountInfo() (string, string) {
+	return "mcp", "MCP tools"
+}
+
+// MountInfo implements vos.MountInfoProvider.
+func (p *MCPResourceProvider) MountInfo() (string, string) {
+	return "mcp", "MCP resources"
+}

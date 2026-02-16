@@ -175,3 +175,8 @@ func (fs *LocalFS) infoToEntry(vosPath string, info os.FileInfo) *vos.Entry {
 		Modified: info.ModTime(),
 	}
 }
+
+// MountInfo implements vos.MountInfoProvider.
+func (fs *LocalFS) MountInfo() (string, string) {
+	return "localfs", fs.root
+}

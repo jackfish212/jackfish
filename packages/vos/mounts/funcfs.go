@@ -233,3 +233,8 @@ type ErrFuncFailed string
 func (e ErrFuncFailed) Error() string {
 	return string(e)
 }
+
+// MountInfo implements vos.MountInfoProvider.
+func (fs *FuncFS) MountInfo() (string, string) {
+	return "funcfs", "functions"
+}

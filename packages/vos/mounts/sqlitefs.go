@@ -26,9 +26,10 @@ var (
 // Files and metadata are stored in a SQLite database, providing persistence across
 // program restarts.
 type SQLiteFS struct {
-	db   *sql.DB
-	perm vos.Perm
-	mu   sync.RWMutex
+	db     *sql.DB
+	dbPath string
+	perm   vos.Perm
+	mu     sync.RWMutex
 }
 
 // NewSQLiteFS creates a new SQLite-backed filesystem.
@@ -40,8 +41,9 @@ func NewSQLiteFS(dbPath string, perm vos.Perm) (*SQLiteFS, error) {
 	}
 
 	fs := &SQLiteFS{
-		db:   db,
-		perm: perm,
+		db:     db,
+		dbPath: dbPath,
+		perm:   perm,
 	}
 
 	if err := fs.initDB(); err != nil {
@@ -377,4 +379,9 @@ func (fs *SQLiteFS) Delete(_ context.Context, path string) error {
 	`, path, path+"/")
 
 	return err
+}
+
+// MountInfo implements vos.MountInfoProvider.
+func (fs *SQLiteFS) MountInfo() (string, string) {
+	return "sqlitefs", fs.dbPath
 }
