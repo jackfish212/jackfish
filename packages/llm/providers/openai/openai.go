@@ -10,7 +10,7 @@ import (
 	"net/http"
 	"strings"
 
-	"jack-fish/llm"
+	"github.com/jackfish212/jackfish/llm"
 )
 
 // Provider name.

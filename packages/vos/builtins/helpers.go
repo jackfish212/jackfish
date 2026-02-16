@@ -3,7 +3,7 @@ package builtins
 import (
 	"strings"
 
-	"jack-fish/vos"
+	"github.com/jackfish212/jackfish/vos"
 )
 
 // hasFlag checks if any of the given flags are present in args.

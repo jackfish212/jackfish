@@ -1,13 +1,17 @@
 go 1.24.0
 
 use (
-	./packages/vos
-	./packages/llm
-	./packages/audit
-	./packages/channels
-	./test/packages
-	./examples/llm-with-vos
+	./apps/jf
 	./examples/lark-ping-pong
 	./examples/lark-with-agent-vos
-	./apps/jf
+	./examples/llm-with-vos
+	./packages/audit
+	./test/packages
+)
+
+replace (
+	github.com/jackfish212/jackfish/channels => ./packages/channels
+	github.com/jackfish212/jackfish/config => ./packages/config
+	github.com/jackfish212/jackfish/llm => ./packages/llm
+	github.com/jackfish212/jackfish/vos => ./packages/vos
 )

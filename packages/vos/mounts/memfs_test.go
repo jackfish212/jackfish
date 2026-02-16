@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"jack-fish/vos"
+	"github.com/jackfish212/jackfish/vos"
 )
 
 // TestNewMemFS 验证用户创建内存文件系统的场景。

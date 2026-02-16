@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	vos "jack-fish/vos"
-	"jack-fish/vos/mounts"
+	vos "github.com/jackfish212/jackfish/vos"
+	"github.com/jackfish212/jackfish/vos/mounts"
 )
 
 // TestVOSBasicOperations 验证用户在统一虚拟文件系统中操作多种存储的场景。

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"jack-fish/vos"
+	"github.com/jackfish212/jackfish/vos"
 )
 
 // TestNewLocalFS 验证用户创建本地文件系统提供者的场景。

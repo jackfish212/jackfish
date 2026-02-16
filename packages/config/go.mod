@@ -1,4 +1,4 @@
-module jack-fish/config
+module github.com/jackfish212/jackfish/config
 
 go 1.24.0
 

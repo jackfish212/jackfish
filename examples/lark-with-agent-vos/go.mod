@@ -1,11 +1,11 @@
-module examples/lark-with-agent-vos
+module github.com/jackfish212/jackfish/lark-with-agent-vos
 
 go 1.24.0
 
 require (
-	jack-fish/channels v0.0.0
-	jack-fish/llm v0.0.0
-	jack-fish/vos v0.0.0
+	github.com/jackfish212/jackfish/channels v0.0.0
+	github.com/jackfish212/jackfish/llm v0.0.0
+	github.com/jackfish212/jackfish/vos v0.0.0
 )
 
 require (
@@ -23,10 +23,4 @@ require (
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.11.0 // indirect
 	modernc.org/sqlite v1.45.0 // indirect
-)
-
-replace (
-	jack-fish/channels => ../../packages/channels
-	jack-fish/llm => ../../packages/llm
-	jack-fish/vos => ../../packages/vos
 )

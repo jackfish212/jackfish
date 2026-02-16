@@ -6,8 +6,8 @@ import (
 	"io"
 	"strings"
 
-	"jack-fish/vos"
-	"jack-fish/vos/mounts"
+	"github.com/jackfish212/jackfish/vos"
+	"github.com/jackfish212/jackfish/vos/mounts"
 )
 
 // builtinWrite creates an ExecFunc for the write command.

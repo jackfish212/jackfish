@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"jack-fish/vos"
+	"github.com/jackfish212/jackfish/vos"
 
 	_ "modernc.org/sqlite"
 )

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"jack-fish/vos"
+	"github.com/jackfish212/jackfish/vos"
 )
 
 // mockMCPClient implements MCPClient for testing.

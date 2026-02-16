@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"jack-fish/vos"
+	"github.com/jackfish212/jackfish/vos"
 )
 
 // Compile-time interface checks.

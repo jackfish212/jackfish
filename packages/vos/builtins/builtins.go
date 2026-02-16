@@ -1,8 +1,8 @@
 package builtins
 
 import (
-	"jack-fish/vos"
-	"jack-fish/vos/mounts"
+	"github.com/jackfish212/jackfish/vos"
+	"github.com/jackfish212/jackfish/vos/mounts"
 )
 
 func init() {

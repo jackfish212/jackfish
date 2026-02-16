@@ -1,11 +1,11 @@
 package main
 
 import (
-	"jack-fish/config"
-	"jack-fish/llm"
+	"github.com/jackfish212/jackfish/config"
+	"github.com/jackfish212/jackfish/llm"
 	// 导入 provider 包以触发自动注册
-	_ "jack-fish/llm/providers/openai"
-	_ "jack-fish/llm/providers/anthropic"
+	_ "github.com/jackfish212/jackfish/llm/providers/openai"
+	_ "github.com/jackfish212/jackfish/llm/providers/anthropic"
 )
 
 // ProviderManager LLM Provider 管理器

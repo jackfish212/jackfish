@@ -8,12 +8,12 @@ import (
 	"path/filepath"
 	"strings"
 
-	"jack-fish/llm"
-	"jack-fish/llm/providers/openai"
-	vos "jack-fish/vos"
+	"github.com/jackfish212/jackfish/llm"
+	"github.com/jackfish212/jackfish/llm/providers/openai"
+	vos "github.com/jackfish212/jackfish/vos"
 	// Import builtins to trigger auto-registration with vos.New()
-	_ "jack-fish/vos/builtins"
-	"jack-fish/vos/mounts"
+	_ "github.com/jackfish212/jackfish/vos/builtins"
+	"github.com/jackfish212/jackfish/vos/mounts"
 )
 
 func main() {

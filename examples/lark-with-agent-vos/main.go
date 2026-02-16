@@ -15,12 +15,12 @@ import (
 	"syscall"
 	"time"
 
-	"jack-fish/channels"
-	"jack-fish/llm"
-	"jack-fish/llm/providers/openai"
-	vos "jack-fish/vos"
-	_ "jack-fish/vos/builtins"
-	"jack-fish/vos/mounts"
+	"github.com/jackfish212/jackfish/channels"
+	"github.com/jackfish212/jackfish/llm"
+	"github.com/jackfish212/jackfish/llm/providers/openai"
+	vos "github.com/jackfish212/jackfish/vos"
+	_ "github.com/jackfish212/jackfish/vos/builtins"
+	"github.com/jackfish212/jackfish/vos/mounts"
 )
 
 var (

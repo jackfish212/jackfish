@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"jack-fish/channels"
+	"github.com/jackfish212/jackfish/channels"
 )
 
 // StreamBuffer 管理流式输出，带缓冲和定时刷新

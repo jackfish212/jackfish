@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"jack-fish/vos"
+	"github.com/jackfish212/jackfish/vos"
 )
 
 // TestFuncFS_RegisterAndExecuteFunction 验证用户希望注册一个 Go 函数为 binary 并执行它。

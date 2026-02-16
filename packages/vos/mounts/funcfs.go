@@ -7,7 +7,7 @@ import (
 	"strings"
 	"sync"
 
-	"jack-fish/vos"
+	"github.com/jackfish212/jackfish/vos"
 )
 
 // Compile-time interface checks.

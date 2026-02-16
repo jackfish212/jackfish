@@ -6,7 +6,7 @@ import (
 	"runtime"
 	"testing"
 
-	"jack-fish/llm"
+	"github.com/jackfish212/jackfish/llm"
 )
 
 // TestNewClient verifies creating a new OpenAI client.

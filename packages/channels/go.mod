@@ -1,4 +1,4 @@
-module jack-fish/channels
+module github.com/jackfish212/jackfish/channels
 
 go 1.24.0
 

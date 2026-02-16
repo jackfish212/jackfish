@@ -7,10 +7,10 @@ import (
 	"strings"
 	"testing"
 
-	vos "jack-fish/vos"
+	vos "github.com/jackfish212/jackfish/vos"
 	// Import builtins to trigger its init(), which auto-registers with vos.New()
-	_ "jack-fish/vos/builtins"
-	"jack-fish/vos/mounts"
+	_ "github.com/jackfish212/jackfish/vos/builtins"
+	"github.com/jackfish212/jackfish/vos/mounts"
 )
 
 // TestShellExecuteWithBuiltins 验证用户在 Shell 中执行各种命令（builtins 在 New() 时自动注册）。

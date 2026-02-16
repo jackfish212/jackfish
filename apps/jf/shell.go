@@ -7,9 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"jack-fish/config"
-	vos "jack-fish/vos"
-	"jack-fish/vos/mounts"
+	"github.com/jackfish212/jackfish/config"
+	vos "github.com/jackfish212/jackfish/vos"
+	"github.com/jackfish212/jackfish/vos/mounts"
 )
 
 // getConfigDir 获取配置目录路径 (.jf)

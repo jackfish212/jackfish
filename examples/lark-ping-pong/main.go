@@ -11,7 +11,7 @@ import (
 	"strings"
 	"syscall"
 
-	"jack-fish/channels"
+	"github.com/jackfish212/jackfish/channels"
 )
 
 var (

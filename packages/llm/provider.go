@@ -1,7 +1,7 @@
 package llm
 
 import (
-	"jack-fish/config"
+	"github.com/jackfish212/jackfish/config"
 	"net/http"
 	"sync"
 )

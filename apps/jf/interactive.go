@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"strings"
 
-	"jack-fish/config"
-	"jack-fish/llm"
-	"jack-fish/llm/providers/anthropic"
-	"jack-fish/llm/providers/openai"
+	"github.com/jackfish212/jackfish/config"
+	"github.com/jackfish212/jackfish/llm"
+	"github.com/jackfish212/jackfish/llm/providers/anthropic"
+	"github.com/jackfish212/jackfish/llm/providers/openai"
 )
 
 // InteractiveConfig 交互式配置引导

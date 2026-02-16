@@ -6,8 +6,8 @@ import (
 	"strings"
 	"sync"
 
-	"jack-fish/llm"
-	vos "jack-fish/vos"
+	"github.com/jackfish212/jackfish/llm"
+	vos "github.com/jackfish212/jackfish/vos"
 )
 
 // Agent LLM Agent

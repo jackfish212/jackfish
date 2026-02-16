@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"jack-fish/llm"
-	"jack-fish/llm/providers/openai"
+	"github.com/jackfish212/jackfish/llm"
+	"github.com/jackfish212/jackfish/llm/providers/openai"
 )
 
 // getTestConfig reads test configuration from openai.test.json.

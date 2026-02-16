@@ -6,8 +6,8 @@ import (
 	"io"
 	"strings"
 
-	"jack-fish/vos"
-	"jack-fish/vos/mounts"
+	"github.com/jackfish212/jackfish/vos"
+	"github.com/jackfish212/jackfish/vos/mounts"
 )
 
 // builtinRead creates an ExecFunc for the read/cat command.

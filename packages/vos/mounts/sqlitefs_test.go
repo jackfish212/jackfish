@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"jack-fish/vos"
+	"github.com/jackfish212/jackfish/vos"
 )
 
 // tempDB creates a temporary database file and returns its path.

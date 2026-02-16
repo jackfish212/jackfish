@@ -80,9 +80,11 @@ func (v *VirtualOS) List(ctx context.Context, path string, opts ListOpts) ([]Ent
 
 	var entries []Entry
 	seen := make(map[string]bool)
+	resolved := false
 
 	// 1. If the path resolves to a provider, get its entries.
 	if p, inner, err := v.mounts.Resolve(path); err == nil {
+		resolved = true
 		if provEntries, listErr := p.List(ctx, inner, opts); listErr == nil {
 			for _, e := range provEntries {
 				// Rewrite relative paths to absolute VOS paths.
@@ -103,7 +105,9 @@ func (v *VirtualOS) List(ctx context.Context, path string, opts ListOpts) ([]Ent
 		}
 	}
 
-	if len(entries) == 0 {
+	// Only return error if path couldn't be resolved at all (no provider, no child mounts).
+	// An empty directory should return an empty list, not an error.
+	if !resolved && len(entries) == 0 {
 		return nil, fmt.Errorf("%w: %s", ErrNotFound, path)
 	}
 
