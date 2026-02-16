@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jackfish212/jackfish/channels"
+	"github.com/jackfish212/jackfish/config"
 )
 
 // StreamBuffer 管理流式输出，带缓冲和定时刷新
@@ -170,24 +171,57 @@ func (mr *MessageRouter) handleShellCommand(msg *channels.InboundMessage) {
 func (mr *MessageRouter) handleAgentMessage(msg *channels.InboundMessage) {
 	ctx := context.Background()
 
-	// 获取 channel 对应的 Agent
-	agent, ok := mr.agentMgr.GetChannelAgent(msg.ChatID)
-	if !ok {
-		log.Printf("[Router] No agent found for channel %s", msg.ChatID)
-		if err := mr.client.ReplyText(ctx, msg, "抱歉，没有可用的 Agent。"); err != nil {
-			log.Printf("[Router] Failed to reply: %v", err)
+	// 使用 "feishu:chat_id" 格式获取 channel 对应的 Agent
+	channelKey := "feishu:" + msg.ChatID
+	bindings := mr.agentMgr.ListChannelBindings()
+
+	// 检查是否有明确的绑定
+	hasExplicitBinding := false
+	if _, exists := bindings[channelKey]; exists {
+		hasExplicitBinding = true
+	}
+
+	agent, _ := mr.agentMgr.GetChannelAgent(channelKey)
+
+	// 如果没有明确绑定但有可用 Agent，自动绑定并保存
+	if !hasExplicitBinding && agent != nil {
+		log.Printf("[Router] Auto-binding channel %s to agent %s", channelKey, agent.Name)
+		// 保存到配置（需要获取 app_id）
+		if mr.shellCmds != nil {
+			appID := mr.shellCmds.GetFirstFeishuAppID()
+			log.Printf("[Router] Saving channel binding to config...")
+			mr.shellCmds.SaveChannelBinding(channelKey, agent.Name, "feishu", appID)
+			// 同时更新内存中的绑定
+			mr.agentMgr.BindChannel(channelKey, config.ChannelAgentBinding{
+				Agent: agent.Name,
+				IM: config.IMInfo{
+					Platform: "feishu",
+					Key:      appID,
+				},
+			})
 		}
+		bindings = mr.agentMgr.ListChannelBindings()
+	}
+
+	// 先发送调试信息
+	debugInfo := buildDebugInfo(channelKey, bindings, agent)
+	if err := mr.client.ReplyText(ctx, msg, debugInfo); err != nil {
+		log.Printf("[Router] Failed to send debug info: %v", err)
+	}
+
+	if agent == nil {
+		log.Printf("[Router] No agent found for channel %s", channelKey)
 		return
 	}
 
 	log.Printf("[Router] Agent %s handling message", agent.Name)
 
 	// 使用 Agent 处理消息
-	go handleAgentMessage(ctx, mr.client, msg, agent)
+	go handleAgentMessage(ctx, mr.client, msg, agent, channelKey)
 }
 
 // handleAgentMessage 使用 Agent 处理消息
-func handleAgentMessage(ctx context.Context, client *channels.FeishuClient, msg *channels.InboundMessage, agent *Agent) {
+func handleAgentMessage(ctx context.Context, client *channels.FeishuClient, msg *channels.InboundMessage, agent *Agent, channelKey string) {
 	log.Printf("[Agent] Starting to process message from %s", msg.SenderID)
 
 	// 创建流缓冲区
@@ -223,6 +257,38 @@ func handleAgentMessage(ctx context.Context, client *channels.FeishuClient, msg 
 	// 等待 goroutine 完全消费完 outputChan
 	wg.Wait()
 	log.Printf("[Agent] Output writer goroutine exited")
+}
+
+// buildDebugInfo 构建调试信息
+func buildDebugInfo(currentChannel string, bindings map[string]config.ChannelAgentBinding, agent *Agent) string {
+	var sb strings.Builder
+
+	// 当前消息的路由信息
+	sb.WriteString("--- 当前消息路由信息 ---\n")
+	sb.WriteString(fmt.Sprintf("Channel ID: %s\n", currentChannel))
+
+	if agent != nil {
+		sb.WriteString(fmt.Sprintf("Agent: %s (provider: %s, model: %s)\n", agent.Name, agent.Provider, agent.Model))
+	} else {
+		sb.WriteString("Agent: (未找到)\n")
+	}
+
+	// 所有 Gateway 绑定
+	sb.WriteString("\n--- Gateway 绑定列表 ---\n")
+	if len(bindings) == 0 {
+		sb.WriteString("  (无绑定，将使用第一个 Agent)\n")
+	} else {
+		for ch, binding := range bindings {
+			marker := ""
+			if ch == currentChannel {
+				marker = " <- 当前"
+			}
+			sb.WriteString(fmt.Sprintf("  %s -> %s [im:%s:%s]%s\n", ch, binding.Agent, binding.IM.Platform, binding.IM.Key, marker))
+		}
+	}
+
+	sb.WriteString("\n正在处理消息...\n")
+	return sb.String()
 }
 
 // truncateString 截断字符串

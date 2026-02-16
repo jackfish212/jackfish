@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -135,8 +136,8 @@ JF 提供以下 Shell 命令：
 - !switch_model <model_name>: 切换当前 Agent 使用的模型
 - !switch_agent <agent_name>: 切换当前 Channel 绑定的 Agent
 - !create_agent <name> <model>: 创建新 Agent
-- !bind_channel <channel_id> <agent_name>: 绑定 Channel 到 Agent
-- !list_channels: 列出 Channel 绑定
+- !bind_channel <chat_id> <agent_name>: 绑定 Channel 到 Agent（chat_id 如 oc_xxx）
+- !list_channels: 列出 Channel 绑定（格式：feishu:chat_id -> agent）
 
 ## VOS 命令
 
@@ -298,10 +299,10 @@ func (sc *ShellCommands) createAgentCmd(ctx context.Context, args []string, stdi
 	return fmt.Sprintf("已创建 Agent: %s (provider: %s, model: %s)", name, providerName, modelName), nil
 }
 
-// bindChannelCmd 绑定 Channel 到 Agent
+// bindChannelCmd 绑定 Channel 到 Agent（使用 "im_type:chat_id" 格式，如 "feishu:oc_xxx"）
 func (sc *ShellCommands) bindChannelCmd(ctx context.Context, args []string, stdin string) (string, error) {
 	if len(args) < 2 {
-		return "用法: !bind_channel <channel_id> <agent_name>", nil
+		return "用法: !bind_channel <channel_id> <agent_name>\n示例: !bind_channel oc_xxx agent1", nil
 	}
 
 	channelID := args[0]
@@ -313,24 +314,33 @@ func (sc *ShellCommands) bindChannelCmd(ctx context.Context, args []string, stdi
 		return fmt.Sprintf("Agent 不存在: %s", agentName), nil
 	}
 
-	// 绑定
-	sc.agentMgr.BindChannel(channelID, agentName)
-	sc.cfg.BindChannel(channelID, agentName)
+	// 获取第一个飞书 app_id
+	appID := sc.cfg.GetFirstFeishuAppID()
+	if appID == "" {
+		return "未配置飞书应用", nil
+	}
+
+	// 使用 "feishu:chat_id" 格式
+	channelKey := "feishu:" + channelID
+
+	// 绑定（包含 IM 平台信息）
+	sc.agentMgr.BindChannelByName(channelKey, agentName)
+	sc.cfg.BindChannel(channelKey, agentName, "feishu", appID)
 	config.SaveConfig(sc.cfg)
 
-	return fmt.Sprintf("已将 Channel %s 绑定到 Agent: %s", channelID, agentName), nil
+	return fmt.Sprintf("已将 Channel %s 绑定到 Agent: %s (im: feishu, key: %s)", channelKey, agentName, appID), nil
 }
 
-// listChannelsCmd 列出 Channel 绑定
+// listChannelsCmd 列出 Channel 绑定（显示 "im_type:chat_id" 格式）
 func (sc *ShellCommands) listChannelsCmd(ctx context.Context, args []string, stdin string) (string, error) {
 	var sb strings.Builder
-	sb.WriteString("Channel 绑定:\n")
-	bindings := sc.agentMgr.ListChannelBindings()
+	sb.WriteString("Channel 绑定 (格式: channel -> agent [im:platform:key]):\n")
+	bindings := sc.cfg.Gateway.ChannelAgents
 	if len(bindings) == 0 {
 		sb.WriteString("  (无绑定)\n")
 	} else {
-		for channelID, agentName := range bindings {
-			sb.WriteString(fmt.Sprintf("  %s -> %s\n", channelID, agentName))
+		for channelKey, binding := range bindings {
+			sb.WriteString(fmt.Sprintf("  %s -> %s [im:%s:%s]\n", channelKey, binding.Agent, binding.IM.Platform, binding.IM.Key))
 		}
 	}
 	return sb.String(), nil
@@ -339,4 +349,25 @@ func (sc *ShellCommands) listChannelsCmd(ctx context.Context, args []string, std
 // addModelCmd 添加模型（交互式引导）
 func (sc *ShellCommands) addModelCmd(ctx context.Context, args []string, stdin string) (string, error) {
 	return "请使用交互式配置添加模型: 运行程序后按提示操作", nil
+}
+
+// SaveChannelBinding 保存 channel 绑定到配置文件
+// channelKey: 格式为 "feishu:chat_id"
+// agentName: Agent 名称
+// imPlatform: IM 平台类型（如 "feishu"）
+// imKey: IM 平台的 key（如 app_id）
+func (sc *ShellCommands) SaveChannelBinding(channelKey, agentName, imPlatform, imKey string) {
+	log.Printf("[Config] Binding channel %s to agent %s (im: %s, key: %s)", channelKey, agentName, imPlatform, imKey)
+	sc.cfg.BindChannel(channelKey, agentName, imPlatform, imKey)
+	if err := config.SaveConfig(sc.cfg); err != nil {
+		log.Printf("[Error] Failed to save channel binding to config: %v", err)
+	} else {
+		log.Printf("[Config] Successfully saved channel binding to config file")
+		log.Printf("[Config] Current gateway bindings: %v", sc.cfg.Gateway.ChannelAgents)
+	}
+}
+
+// GetFirstFeishuAppID 获取第一个飞书 app_id
+func (sc *ShellCommands) GetFirstFeishuAppID() string {
+	return sc.cfg.GetFirstFeishuAppID()
 }

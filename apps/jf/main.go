@@ -56,11 +56,11 @@ func main() {
 	}
 
 	// 读取飞书配置（命令行 flag > 环境变量 > 配置文件）
-	feishuConfigs := getFeishuConfigs(cfg)
+	feishuConfig := getFeishuConfig(cfg)
 
-	// 为每个配置的 app_id 创建飞书客户端并启动监听
-	clients := make([]*channels.FeishuClient, 0, len(feishuConfigs))
-	for appID, feishuConfig := range feishuConfigs {
+	// 为配置的飞书应用创建客户端并启动监听
+	var clients []*channels.FeishuClient
+	if feishuConfig != nil && feishuConfig.AppID != "" {
 		client, err := channels.NewFeishuClient(
 			feishuConfig.AppID,
 			feishuConfig.AppSecret,
@@ -68,11 +68,11 @@ func main() {
 			feishuConfig.EncryptKey,
 		)
 		if err != nil {
-			log.Printf("[Warning] Failed to create Feishu client for app_id %s: %v", appID, err)
-			continue
+			log.Printf("[Warning] Failed to create Feishu client for app_id %s: %v", feishuConfig.AppID, err)
+		} else {
+			clients = append(clients, client)
+			log.Printf("[Info] Created Feishu client for app_id: %s", feishuConfig.AppID)
 		}
-		clients = append(clients, client)
-		log.Printf("[Info] Created Feishu client for app_id: %s", appID)
 	}
 
 	if len(clients) == 0 {
@@ -142,8 +142,8 @@ func main() {
 		}
 	}
 
-	// 初始化 channel -> agent 映射
-	agentMgr.SetChannelAgentsFromConfig(cfg.Channels)
+	// 初始化 channel -> agent 映射（使用新的 Gateway 结构）
+	agentMgr.SetChannelAgentsFromConfig(cfg.Gateway.ChannelAgents)
 
 	// 创建 Shell 命令封装
 	shellCmds := NewShellCommands(v, vosHomePath, agentMgr, providerMgr, cfg)
@@ -183,42 +183,34 @@ func main() {
 	runWebSocketMode(clients)
 }
 
-// getFeishuConfigs 获取飞书配置（支持多 app_id）
-func getFeishuConfigs(cfg *config.Config) map[string]config.FeishuConfig {
-	result := make(map[string]config.FeishuConfig)
-
+// getFeishuConfig 获取飞书配置（优先级：命令行 flag > 环境变量 > 配置文件）
+func getFeishuConfig(cfg *config.Config) *config.FeishuAppConfig {
 	// 命令行 flag 优先
 	if *appID != "" {
-		result[*appID] = config.FeishuConfig{
+		return &config.FeishuAppConfig{
 			AppID:             *appID,
 			AppSecret:         *appSecret,
 			VerificationToken: *verificationToken,
 			EncryptKey:        *encryptKey,
 		}
-		return result
 	}
 
 	// 环境变量
 	if os.Getenv("FEISHU_APP_ID") != "" {
-		result[os.Getenv("FEISHU_APP_ID")] = config.FeishuConfig{
+		return &config.FeishuAppConfig{
 			AppID:             os.Getenv("FEISHU_APP_ID"),
 			AppSecret:         os.Getenv("FEISHU_APP_SECRET"),
 			VerificationToken: os.Getenv("FEISHU_VERIFY_TOKEN"),
 			EncryptKey:        os.Getenv("FEISHU_ENCRYPT_KEY"),
 		}
-		return result
 	}
 
-	// 使用配置文件
-	if cfg.Feishu != nil {
-		for appID, feishuConfig := range cfg.Feishu {
-			if feishuConfig.AppID != "" {
-				result[appID] = feishuConfig
-			}
-		}
+	// 使用配置文件（先尝试新结构）
+	if fc := cfg.GetFeishuConfig(); fc != nil {
+		return fc
 	}
 
-	return result
+	return nil
 }
 
 // runInteractiveMode 运行交互模式

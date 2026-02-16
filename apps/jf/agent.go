@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/jackfish212/jackfish/config"
 	"github.com/jackfish212/jackfish/llm"
 	vos "github.com/jackfish212/jackfish/vos"
 )
@@ -162,8 +163,8 @@ func (a *Agent) executeShellCommand(ctx context.Context, command string) string 
 
 // AgentManager Agent 管理器
 type AgentManager struct {
-	agents        map[string]*Agent // name -> Agent
-	channelAgents map[string]string // channelID -> agentName
+	agents        map[string]*Agent                           // name -> Agent
+	channelAgents map[string]config.ChannelAgentBinding        // channelKey -> binding
 	mu            sync.RWMutex
 }
 
@@ -171,7 +172,7 @@ type AgentManager struct {
 func NewAgentManager() *AgentManager {
 	return &AgentManager{
 		agents:        make(map[string]*Agent),
-		channelAgents: make(map[string]string),
+		channelAgents: make(map[string]config.ChannelAgentBinding),
 	}
 }
 
@@ -202,11 +203,20 @@ func (am *AgentManager) ListAgents() []*Agent {
 	return agents
 }
 
-// BindChannel 绑定 channel 到 agent
-func (am *AgentManager) BindChannel(channelID, agentName string) {
+// BindChannel 绑定 channel 到 agent（使用 ChannelAgentBinding）
+func (am *AgentManager) BindChannel(channelID string, binding config.ChannelAgentBinding) {
 	am.mu.Lock()
 	defer am.mu.Unlock()
-	am.channelAgents[channelID] = agentName
+	am.channelAgents[channelID] = binding
+}
+
+// BindChannelByName 绑定 channel 到 agent（简化版本，只传 agent 名称）
+func (am *AgentManager) BindChannelByName(channelID, agentName string) {
+	am.mu.Lock()
+	defer am.mu.Unlock()
+	am.channelAgents[channelID] = config.ChannelAgentBinding{
+		Agent: agentName,
+	}
 }
 
 // GetChannelAgent 获取 channel 对应的 agent
@@ -214,7 +224,7 @@ func (am *AgentManager) GetChannelAgent(channelID string) (*Agent, bool) {
 	am.mu.RLock()
 	defer am.mu.RUnlock()
 
-	agentName, ok := am.channelAgents[channelID]
+	binding, ok := am.channelAgents[channelID]
 	if !ok {
 		// 如果没有绑定，返回第一个 Agent
 		for _, agent := range am.agents {
@@ -223,7 +233,7 @@ func (am *AgentManager) GetChannelAgent(channelID string) (*Agent, bool) {
 		return nil, false
 	}
 
-	agent, ok := am.agents[agentName]
+	agent, ok := am.agents[binding.Agent]
 	return agent, ok
 }
 
@@ -232,8 +242,8 @@ func (am *AgentManager) GetChannelAgentName(channelID string) string {
 	am.mu.RLock()
 	defer am.mu.RUnlock()
 
-	if agentName, ok := am.channelAgents[channelID]; ok {
-		return agentName
+	if binding, ok := am.channelAgents[channelID]; ok {
+		return binding.Agent
 	}
 	// 返回第一个
 	for name := range am.agents {
@@ -243,11 +253,11 @@ func (am *AgentManager) GetChannelAgentName(channelID string) string {
 }
 
 // ListChannelBindings 列出所有 channel 绑定
-func (am *AgentManager) ListChannelBindings() map[string]string {
+func (am *AgentManager) ListChannelBindings() map[string]config.ChannelAgentBinding {
 	am.mu.RLock()
 	defer am.mu.RUnlock()
 
-	bindings := make(map[string]string)
+	bindings := make(map[string]config.ChannelAgentBinding)
 	for k, v := range am.channelAgents {
 		bindings[k] = v
 	}
@@ -255,7 +265,7 @@ func (am *AgentManager) ListChannelBindings() map[string]string {
 }
 
 // SetChannelAgentsFromConfig 从配置初始化 channel -> agent 映射
-func (am *AgentManager) SetChannelAgentsFromConfig(channels map[string]string) {
+func (am *AgentManager) SetChannelAgentsFromConfig(channels map[string]config.ChannelAgentBinding) {
 	am.mu.Lock()
 	defer am.mu.Unlock()
 	for k, v := range channels {

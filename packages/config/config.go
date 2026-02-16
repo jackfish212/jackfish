@@ -60,8 +60,11 @@ func (c *ProviderConfig) WithHTTPClient(client *http.Client) *ProviderConfig {
 type Config struct {
 	Models   []ProtocolConfig    `json:"models"`   // 模型配置列表
 	Agents   []AgentConfig       `json:"agents"`   // Agent 配置列表
-	Channels map[string]string   `json:"channels"` // channel_id -> agent_name 映射
-	Feishu   FeishuApps         `json:"feishu"`   // 飞书多应用配置，app_id -> 配置
+	IM       IMConfig            `json:"im"`       // IM 配置
+	Gateway  GatewayConfig       `json:"gateway"`  // Gateway 配置
+	// 兼容旧配置
+	Feishu   FeishuApps       `json:"feishu,omitempty"`   // 旧格式：飞书多应用配置
+	Channels map[string]string `json:"channels,omitempty"` // 旧格式：channel_id -> agent_name
 }
 
 // ProtocolConfig 协议配置
@@ -82,8 +85,8 @@ type AgentConfig struct {
 	MaxTurns     int    `json:"max_turns"`    // 最大会话轮次
 }
 
-// FeishuConfig 飞书配置
-type FeishuConfig struct {
+// FeishuAppConfig 飞书单应用配置
+type FeishuAppConfig struct {
 	AppID             string `json:"app_id"`
 	AppSecret         string `json:"app_secret"`
 	VerificationToken string `json:"verification_token"`
@@ -91,15 +94,37 @@ type FeishuConfig struct {
 }
 
 // FeishuApps 飞书多应用配置，app_id -> 配置
-type FeishuApps map[string]FeishuConfig
+type FeishuApps map[string]FeishuAppConfig
+
+// IMConfig IM 配置
+type IMConfig struct {
+	Feishu FeishuApps `json:"feishu,omitempty"`
+}
+
+// IMInfo IM 平台信息
+type IMInfo struct {
+	Platform string `json:"platform"` // 平台类型：feishu, telegram 等
+	Key      string `json:"key"`      // 平台对应的 key（如 app_id）
+}
+
+// ChannelAgentBinding Channel 到 Agent 的绑定
+type ChannelAgentBinding struct {
+	Agent string  `json:"agent"` // Agent 名称
+	IM    IMInfo `json:"im"`    // IM 平台信息
+}
+
+// GatewayConfig Gateway 配置
+type GatewayConfig struct {
+	ChannelAgents map[string]ChannelAgentBinding `json:"channel_agents"` // "feishu:chat_id" -> binding
+}
 
 // DefaultConfig 返回默认配置
 func DefaultConfig() *Config {
 	return &Config{
-		Models:   []ProtocolConfig{},
-		Agents:   []AgentConfig{},
-		Channels: make(map[string]string),
-		Feishu:   FeishuApps{},
+		Models:  []ProtocolConfig{},
+		Agents:  []AgentConfig{},
+		IM:      IMConfig{Feishu: make(FeishuApps)},
+		Gateway: GatewayConfig{ChannelAgents: make(map[string]ChannelAgentBinding)},
 	}
 }
 
@@ -160,14 +185,46 @@ func LoadConfigFromPaths(paths []string) (*Config, error) {
 		}
 	}
 
-	// 确保 Channels 初始化
-	if cfg.Channels == nil {
-		cfg.Channels = make(map[string]string)
+	// 确保 Gateway 初始化
+	if cfg.Gateway.ChannelAgents == nil {
+		cfg.Gateway.ChannelAgents = make(map[string]ChannelAgentBinding)
 	}
 
-	// 确保 Feishu 初始化
-	if cfg.Feishu == nil {
-		cfg.Feishu = make(FeishuApps)
+	// 确保 IM.Feishu 初始化
+	if cfg.IM.Feishu == nil {
+		cfg.IM.Feishu = make(FeishuApps)
+	}
+
+	// 兼容旧配置：如果存在旧格式的 Feishu 配置，迁移到新结构
+	if cfg.Feishu != nil && len(cfg.Feishu) > 0 && len(cfg.IM.Feishu) == 0 {
+		// 迁移旧的 Feishu 配置到新的 IM.Feishu 结构
+		for appID, fc := range cfg.Feishu {
+			cfg.IM.Feishu[appID] = FeishuAppConfig{
+				AppID:             fc.AppID,
+				AppSecret:         fc.AppSecret,
+				VerificationToken: fc.VerificationToken,
+				EncryptKey:        fc.EncryptKey,
+			}
+		}
+	}
+
+	// 兼容旧配置：如果存在旧格式的 Channels 配置，迁移到新的 Gateway 结构
+	if cfg.Channels != nil && len(cfg.Channels) > 0 && len(cfg.Gateway.ChannelAgents) == 0 {
+		for chatID, agentName := range cfg.Channels {
+			// 旧配置没有 IM 类型前缀，假设为 feishu，获取第一个 app_id
+			var appID string
+			for id := range cfg.IM.Feishu {
+				appID = id
+				break
+			}
+			cfg.Gateway.ChannelAgents["feishu:"+chatID] = ChannelAgentBinding{
+				Agent: agentName,
+				IM: IMInfo{
+					Platform: "feishu",
+					Key:      appID,
+				},
+			}
+		}
 	}
 
 	// 为未设置 MaxTurns 的 Agent 设置默认值 20
@@ -313,18 +370,73 @@ func (c *Config) AddAgent(agent AgentConfig) {
 	c.Agents = append(c.Agents, agent)
 }
 
-// BindChannel 绑定 channel 到 agent
-func (c *Config) BindChannel(channelID, agentName string) {
-	if c.Channels == nil {
-		c.Channels = make(map[string]string)
+// BindChannel 绑定 channel 到 agent（使用 "im_type:chat_id" 格式）
+// imPlatform: IM 平台类型（如 "feishu"）
+// imKey: IM 平台的 key（如 app_id）
+func (c *Config) BindChannel(channelKey, agentName, imPlatform, imKey string) {
+	if c.Gateway.ChannelAgents == nil {
+		c.Gateway.ChannelAgents = make(map[string]ChannelAgentBinding)
 	}
-	c.Channels[channelID] = agentName
+	c.Gateway.ChannelAgents[channelKey] = ChannelAgentBinding{
+		Agent: agentName,
+		IM: IMInfo{
+			Platform: imPlatform,
+			Key:      imKey,
+		},
+	}
 }
 
-// GetChannelAgent 获取 channel 绑定的 agent 名称
-func (c *Config) GetChannelAgent(channelID string) string {
-	if c.Channels == nil {
+// GetChannelAgent 获取 channel 绑定的 agent 名称（支持 "im_type:chat_id" 格式）
+func (c *Config) GetChannelAgent(channelKey string) string {
+	if c.Gateway.ChannelAgents == nil {
 		return ""
 	}
-	return c.Channels[channelID]
+	binding, ok := c.Gateway.ChannelAgents[channelKey]
+	if !ok {
+		return ""
+	}
+	return binding.Agent
+}
+
+// GetChannelBinding 获取 channel 绑定的详细信息
+func (c *Config) GetChannelBinding(channelKey string) (ChannelAgentBinding, bool) {
+	if c.Gateway.ChannelAgents == nil {
+		return ChannelAgentBinding{}, false
+	}
+	binding, ok := c.Gateway.ChannelAgents[channelKey]
+	return binding, ok
+}
+
+// GetFeishuConfig 获取飞书配置（返回第一个 app_id 的配置）
+func (c *Config) GetFeishuConfig() *FeishuAppConfig {
+	if c.IM.Feishu == nil || len(c.IM.Feishu) == 0 {
+		return nil
+	}
+	for _, fc := range c.IM.Feishu {
+		return &fc
+	}
+	return nil
+}
+
+// GetFeishuAppConfig 根据 app_id 获取飞书配置
+func (c *Config) GetFeishuAppConfig(appID string) *FeishuAppConfig {
+	if c.IM.Feishu == nil {
+		return nil
+	}
+	fc, ok := c.IM.Feishu[appID]
+	if !ok {
+		return nil
+	}
+	return &fc
+}
+
+// GetFirstFeishuAppID 获取第一个飞书 app_id
+func (c *Config) GetFirstFeishuAppID() string {
+	if c.IM.Feishu == nil || len(c.IM.Feishu) == 0 {
+		return ""
+	}
+	for appID := range c.IM.Feishu {
+		return appID
+	}
+	return ""
 }
