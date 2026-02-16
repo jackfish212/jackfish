@@ -48,6 +48,10 @@ func RegisterBuiltins(v *vos.VirtualOS, mountPath string) error {
 		Description: "List mount points",
 		Usage:       "mount",
 	})
+	fs.RegisterExecFunc("which", builtinWhich(v), mounts.FuncMeta{
+		Description: "Show full path of command",
+		Usage:       "which <command>...",
+	})
 
 	return v.Mount(mountPath, fs)
 }

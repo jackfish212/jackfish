@@ -606,3 +606,75 @@ func TestShellCommandGroup(t *testing.T) {
 		}
 	})
 }
+
+// TestShellWhich 验证 which 命令查找可执行文件路径的场景。
+// 用户故事：用户希望查找某个命令在 PATH 中的完整路径。
+func TestShellWhich(t *testing.T) {
+	ctx := context.Background()
+	v := vos.New()
+	s := v.Shell()
+
+	t.Run("用户查找内置命令ls的路径", func(t *testing.T) {
+		result := s.Execute(ctx, "which ls")
+		if result.Code != 0 {
+			t.Errorf("code = %d, want 0: %s", result.Code, result.Output)
+		}
+		if !strings.Contains(result.Output, "/bin/ls") {
+			t.Errorf("output should contain /bin/ls: %s", result.Output)
+		}
+	})
+
+	t.Run("用户查找内置命令cat的路径", func(t *testing.T) {
+		result := s.Execute(ctx, "which cat")
+		if result.Code != 0 {
+			t.Errorf("code = %d, want 0: %s", result.Code, result.Output)
+		}
+		if !strings.Contains(result.Output, "/bin/cat") {
+			t.Errorf("output should contain /bin/cat: %s", result.Output)
+		}
+	})
+
+	t.Run("用户查找不存在的命令应报错", func(t *testing.T) {
+		result := s.Execute(ctx, "which nonexistent_cmd")
+		if result.Code == 0 {
+			t.Error("expected non-zero code for nonexistent command")
+		}
+		if !strings.Contains(result.Output, "not found") {
+			t.Errorf("output should contain 'not found': %s", result.Output)
+		}
+	})
+
+	t.Run("用户使用which --help查看帮助", func(t *testing.T) {
+		result := s.Execute(ctx, "which --help")
+		if result.Code != 0 {
+			t.Errorf("code = %d, want 0: %s", result.Code, result.Output)
+		}
+		if !strings.Contains(result.Output, "which") {
+			t.Errorf("output should contain 'which': %s", result.Output)
+		}
+	})
+
+	t.Run("用户不带参数运行which应报错", func(t *testing.T) {
+		result := s.Execute(ctx, "which")
+		if result.Code == 0 {
+			t.Error("expected non-zero code when no argument provided")
+		}
+		// shell 会添加 "which: " 前缀，builtin 返回 "missing argument"
+		if !strings.Contains(result.Output, "which:") || !strings.Contains(result.Output, "missing") {
+			t.Errorf("output should contain 'which:' and 'missing': %s", result.Output)
+		}
+	})
+
+	t.Run("用户查找多个命令的路径", func(t *testing.T) {
+		result := s.Execute(ctx, "which ls cat")
+		if result.Code != 0 {
+			t.Errorf("code = %d, want 0: %s", result.Code, result.Output)
+		}
+		if !strings.Contains(result.Output, "/bin/ls") {
+			t.Errorf("output should contain /bin/ls: %s", result.Output)
+		}
+		if !strings.Contains(result.Output, "/bin/cat") {
+			t.Errorf("output should contain /bin/cat: %s", result.Output)
+		}
+	})
+}

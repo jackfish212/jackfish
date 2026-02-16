@@ -216,7 +216,7 @@ func (s *Shell) executeSingleStream(ctx context.Context, cmdLine string, stdin i
 		if lsErr != nil {
 			return nil, &ExecResult{Output: lsErr.Error() + "\n", Code: 1}
 		}
-		ctx = WithEnv(ctx, map[string]string{"PWD": s.Env.Get("PWD")})
+		ctx = WithEnv(ctx, map[string]string{"PWD": s.Env.Get("PWD"), "PATH": s.Env.Get("PATH")})
 		rc, execErr := s.vos.Exec(ctx, lsPath, []string{path}, nil)
 		if execErr != nil {
 			return nil, &ExecResult{Output: fmt.Sprintf("ls: %v\n", execErr), Code: 1}
@@ -224,7 +224,7 @@ func (s *Shell) executeSingleStream(ctx context.Context, cmdLine string, stdin i
 		return rc, nil
 	}
 
-	ctx = WithEnv(ctx, map[string]string{"PWD": s.Env.Get("PWD")})
+	ctx = WithEnv(ctx, map[string]string{"PWD": s.Env.Get("PWD"), "PATH": s.Env.Get("PATH")})
 	rc, execErr := s.vos.Exec(ctx, path, cmdArgs, stdin)
 	if execErr != nil {
 		return nil, &ExecResult{Output: fmt.Sprintf("%s: %v\n", cmd, execErr), Code: 1}
@@ -266,7 +266,7 @@ func (s *Shell) executeSingle(ctx context.Context, cmdLine string, stdin io.Read
 		if lsErr != nil {
 			return &ExecResult{Output: lsErr.Error() + "\n", Code: 1}
 		}
-		ctx = WithEnv(ctx, map[string]string{"PWD": s.Env.Get("PWD")})
+		ctx = WithEnv(ctx, map[string]string{"PWD": s.Env.Get("PWD"), "PATH": s.Env.Get("PATH")})
 		rc, execErr := s.vos.Exec(ctx, lsPath, []string{path}, nil)
 		if execErr != nil {
 			return &ExecResult{Output: fmt.Sprintf("ls: %v\n", execErr), Code: 1}
@@ -281,7 +281,7 @@ func (s *Shell) executeSingle(ctx context.Context, cmdLine string, stdin io.Read
 		return &ExecResult{Output: output}
 	}
 
-	ctx = WithEnv(ctx, map[string]string{"PWD": s.Env.Get("PWD")})
+	ctx = WithEnv(ctx, map[string]string{"PWD": s.Env.Get("PWD"), "PATH": s.Env.Get("PATH")})
 	rc, execErr := s.vos.Exec(ctx, path, cmdArgs, stdin)
 	if execErr != nil {
 		return &ExecResult{Output: fmt.Sprintf("%s: %v\n", cmd, execErr), Code: 1}
