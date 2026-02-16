@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/jackfish212/jackfish/config"
@@ -13,18 +14,9 @@ import (
 	"github.com/jackfish212/jackfish/vos/mounts"
 )
 
-// getConfigDir 获取配置目录路径 (.jf)
+// getConfigDir 获取配置目录路径，返回 data_dir 路径
 func getConfigDir() string {
-	// 优先使用当前目录下的 .jf
-	if _, err := os.Stat(".jf"); err == nil {
-		return ".jf"
-	}
-	// 其次使用 home 目录下的 .jf
-	homeDir := os.Getenv("HOME")
-	if homeDir != "" {
-		return filepath.Join(homeDir, ".jf")
-	}
-	return ".jf"
+	return config.GetDataDir()
 }
 
 // ShellCommands 定义 VOS Shell 命令封装
@@ -54,9 +46,9 @@ func NewShellCommands(v *vos.VirtualOS, vosHomePath string, agentMgr *AgentManag
 	// 设置 Shell 环境
 	shell := v.Shell()
 	shell.Env.Set("PATH", "/bin:/sbin:/tools")
-	// 设置初始工作目录为用户 home 目录
+	// 设置初始工作目录为用户 home 目录（使用 PWD，与内置命令保持一致）
 	if vosHomePath != "" {
-		shell.Env.Set("CWD", vosHomePath)
+		shell.Env.Set("PWD", vosHomePath)
 	}
 
 	return sc
@@ -152,10 +144,19 @@ JF 提供以下 Shell 命令：
 
 	// 挂载系统信息目录
 	system := mounts.NewMemFS(vos.PermRO)
-	system.AddFile("version.txt", []byte(`JF Version 1.0.0
-Build: 2024-02-15
-Go Version: 1.24.0
-`), vos.PermRO)
+
+	// 挂载配置目录到 /etc（只读，符合 Linux 规范）
+	configDir := getConfigDir()
+	if _, err := os.Stat(configDir); err == nil {
+		v.Mount("/etc", mounts.NewLocalFS(configDir, vos.PermRO))
+	}
+
+	// 更新系统信息，包含配置路径
+	system.AddFile("version.txt", []byte(fmt.Sprintf(`JF Version 1.0.0
+Build: %s
+Go Version: %s
+Config Dir: %s
+`, "2024-02-15", runtime.Version(), configDir)), vos.PermRO)
 
 	v.Mount("/system", system)
 
@@ -163,7 +164,7 @@ Go Version: 1.24.0
 	tmp := mounts.NewMemFS(vos.PermRW)
 	v.Mount("/tmp", tmp)
 
-	// 挂载用户目录 .jf/home/<user> 到 /home
+	// 挂载用户目录 data_dir/home/<user> 到 /home
 	if user != "" {
 		homeDir := filepath.Join(getConfigDir(), "home", user)
 		if _, err := os.Stat(homeDir); err == nil {

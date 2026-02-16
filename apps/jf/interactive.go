@@ -183,7 +183,7 @@ agentConfig:
 	if err := config.SaveConfig(cfg); err != nil {
 		return nil, fmt.Errorf("保存配置失败: %w", err)
 	}
-	fmt.Println("✓ 配置已保存到 ~/.jf/config.json")
+	fmt.Printf("✓ 配置已保存到 %s/config.json\n", config.GetDataDir())
 
 	return cfg, nil
 }

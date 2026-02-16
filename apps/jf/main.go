@@ -18,12 +18,13 @@ import (
 )
 
 var (
-	appID            = flag.String("app-id", "", "Feishu App ID (or use FEISHU_APP_ID env)")
-	appSecret        = flag.String("app-secret", "", "Feishu App Secret (or use FEISHU_APP_SECRET env)")
+	appID             = flag.String("app-id", "", "Feishu App ID (or use FEISHU_APP_ID env)")
+	appSecret         = flag.String("app-secret", "", "Feishu App Secret (or use FEISHU_APP_SECRET env)")
 	verificationToken = flag.String("verify-token", "", "Feishu Verification Token (or use FEISHU_VERIFY_TOKEN env)")
-	encryptKey       = flag.String("encrypt-key", "", "Feishu Encrypt Key (optional, for encrypted events)")
-	configPath       = flag.String("config", "", "Config file path")
-	interactive      = flag.Bool("i", false, "Run in interactive mode")
+	encryptKey        = flag.String("encrypt-key", "", "Feishu Encrypt Key (optional, for encrypted events)")
+	configPath        = flag.String("config", "", "Config file path")
+	interactive       = flag.Bool("i", false, "Run in interactive mode")
+	dataDir           = flag.String("data_dir", "", "Data directory (default: ~/.jf)")
 )
 
 func main() {
@@ -32,6 +33,9 @@ func main() {
 	fmt.Println("=== JF - Jack Fish ===")
 	fmt.Println("一个整合消息通道、VOS 和 LLM Agent 的常驻程序")
 	fmt.Println()
+	// 设置 data_dir
+	config.SetDataDir(*dataDir)
+	fmt.Printf("[Info] Using data_dir: %s\n", config.GetDataDir())
 
 	// 加载配置
 	cfg, err := config.LoadConfig()

@@ -7,9 +7,57 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"gopkg.in/yaml.v3"
 )
+
+// 全局 data_dir 配置（线程安全）
+var (
+	dataDir     string
+	dataDirLock sync.Mutex
+)
+
+// SetDataDir 设置 data_dir（如果未设置，则使用默认值）
+func SetDataDir(dir string) {
+	dataDirLock.Lock()
+	defer dataDirLock.Unlock()
+
+	if dir != "" {
+		// 如果是相对路径，使用当前工作目录而不是 HOME
+		if !filepath.IsAbs(dir) {
+			cwd, err := os.Getwd()
+			if err != nil {
+				// 如果获取失败，使用原始路径
+				cwd = "."
+			}
+			dir = filepath.Join(cwd, dir)
+		}
+		dataDir = dir
+	} else if dataDir == "" {
+		// 默认使用 ~/.jf
+		homeDir := os.Getenv("HOME")
+		if homeDir == "" {
+			homeDir = os.Getenv("USERPROFILE")
+		}
+		dataDir = filepath.Join(homeDir, ".jf")
+	}
+}
+
+// GetDataDir 获取当前 data_dir
+func GetDataDir() string {
+	dataDirLock.Lock()
+	defer dataDirLock.Unlock()
+	if dataDir == "" {
+		// 未初始化，使用默认值
+		homeDir := os.Getenv("HOME")
+		if homeDir == "" {
+			homeDir = os.Getenv("USERPROFILE")
+		}
+		dataDir = filepath.Join(homeDir, ".jf")
+	}
+	return dataDir
+}
 
 // ProviderConfig LLM Provider 配置
 type ProviderConfig struct {
@@ -58,12 +106,12 @@ func (c *ProviderConfig) WithHTTPClient(client *http.Client) *ProviderConfig {
 
 // Config JF 应用配置
 type Config struct {
-	Models   []ProtocolConfig    `json:"models"`   // 模型配置列表
-	Agents   []AgentConfig       `json:"agents"`   // Agent 配置列表
-	IM       IMConfig            `json:"im"`       // IM 配置
-	Gateway  GatewayConfig       `json:"gateway"`  // Gateway 配置
+	Models  []ProtocolConfig `json:"models"`  // 模型配置列表
+	Agents  []AgentConfig    `json:"agents"`  // Agent 配置列表
+	IM      IMConfig         `json:"im"`      // IM 配置
+	Gateway GatewayConfig    `json:"gateway"` // Gateway 配置
 	// 兼容旧配置
-	Feishu   FeishuApps       `json:"feishu,omitempty"`   // 旧格式：飞书多应用配置
+	Feishu   FeishuApps        `json:"feishu,omitempty"`   // 旧格式：飞书多应用配置
 	Channels map[string]string `json:"channels,omitempty"` // 旧格式：channel_id -> agent_name
 }
 
@@ -71,8 +119,8 @@ type Config struct {
 type ProtocolConfig struct {
 	Provider string   `json:"provider"` // provider 名称
 	Protocol string   `json:"protocol"` // 协议类型: openai, anthropic
-	APIKey   string   `json:"api_key"` // API Key
-	BaseURL  string   `json:"base_url"`    // 自定义 Base URL（可选）
+	APIKey   string   `json:"api_key"`  // API Key
+	BaseURL  string   `json:"base_url"` // 自定义 Base URL（可选）
 	Models   []string `json:"models"`   // 模型名称列表
 }
 
@@ -82,7 +130,7 @@ type AgentConfig struct {
 	Provider     string `json:"provider"`      // 使用的 provider 名称
 	Model        string `json:"model"`         // 使用的模型名称
 	SystemPrompt string `json:"system_prompt"` // System prompt
-	MaxTurns     int    `json:"max_turns"`    // 最大会话轮次
+	MaxTurns     int    `json:"max_turns"`     // 最大会话轮次
 }
 
 // FeishuAppConfig 飞书单应用配置
@@ -109,7 +157,7 @@ type IMInfo struct {
 
 // ChannelAgentBinding Channel 到 Agent 的绑定
 type ChannelAgentBinding struct {
-	Agent string  `json:"agent"` // Agent 名称
+	Agent string `json:"agent"` // Agent 名称
 	IM    IMInfo `json:"im"`    // IM 平台信息
 }
 
@@ -128,18 +176,10 @@ func DefaultConfig() *Config {
 	}
 }
 
-// LoadConfig 加载配置文件
+// LoadConfig 加载配置文件（从 data_dir/config.json 读取）
 func LoadConfig() (*Config, error) {
-	homeDir := os.Getenv("HOME")
-	if homeDir == "" {
-		homeDir = os.Getenv("USERPROFILE")
-	}
-	return LoadConfigFromPaths([]string{
-		filepath.Join(homeDir, ".jf", "config.json"),
-		"~/.jf/config.json",
-		".jf/config.json",
-		"./.jf/config.json",
-	})
+	configPath := filepath.Join(GetDataDir(), "config.json")
+	return LoadConfigFromPaths([]string{configPath})
 }
 
 // LoadConfigFromPaths 从指定路径列表加载配置
@@ -247,13 +287,9 @@ func LoadConfigFromPaths(paths []string) (*Config, error) {
 	return &cfg, nil
 }
 
-// SaveConfig 保存配置到文件
+// SaveConfig 保存配置到文件（保存到 data_dir/config.json）
 func SaveConfig(cfg *Config) error {
-	homeDir := os.Getenv("HOME")
-	if homeDir == "" {
-		homeDir = os.Getenv("USERPROFILE")
-	}
-	configPath := filepath.Join(homeDir, ".jf", "config.json")
+	configPath := filepath.Join(GetDataDir(), "config.json")
 	return SaveConfigToPath(cfg, configPath)
 }
 
