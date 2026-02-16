@@ -9,11 +9,15 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 
 	"github.com/jackfish212/jackfish/channels"
 	"github.com/jackfish212/jackfish/config"
+	vos "github.com/jackfish212/jackfish/vos"
+	"github.com/jackfish212/jackfish/vos/mounts"
 	_ "github.com/jackfish212/jackfish/vos/builtins"
 )
 
@@ -59,95 +63,42 @@ func main() {
 		log.Fatalf("Config error: %v", err)
 	}
 
-	// 读取飞书配置（命令行 flag > 环境变量 > 配置文件）
-	feishuConfig := getFeishuConfig(cfg)
-
-	// 为配置的飞书应用创建客户端并启动监听
-	var clients []*channels.FeishuClient
-	if feishuConfig != nil && feishuConfig.AppID != "" {
-		client, err := channels.NewFeishuClient(
-			feishuConfig.AppID,
-			feishuConfig.AppSecret,
-			feishuConfig.VerificationToken,
-			feishuConfig.EncryptKey,
-		)
-		if err != nil {
-			log.Printf("[Warning] Failed to create Feishu client for app_id %s: %v", feishuConfig.AppID, err)
-		} else {
-			clients = append(clients, client)
-			log.Printf("[Info] Created Feishu client for app_id: %s", feishuConfig.AppID)
-		}
+	// ============================================================================
+	// Phase 1: VOS 初始化
+	// ============================================================================
+	v, err := initVOS()
+	if err != nil {
+		log.Fatalf("Failed to init VOS: %v", err)
 	}
 
-	if len(clients) == 0 {
-		log.Fatal("No Feishu clients created. Please check your configuration.")
-	}
-
-	// 创建 Provider 管理器
+	// ============================================================================
+	// Phase 2: Agent 初始化
+	// ============================================================================
 	providerMgr := NewProviderManager()
 
-	// 获取默认用户（使用第一个 agent 的 name，如果没有 agent 则使用 "main"）
-	defaultUser := "main"
-	if len(cfg.Agents) > 0 {
-		defaultUser = cfg.Agents[0].Name
-	}
-
-	// 设置 VOS
-	v, vosHomePath, err := SetupShellVOS(defaultUser)
+	agentMgr, err := initAgents(v, cfg, providerMgr)
 	if err != nil {
-		log.Fatalf("Failed to setup VOS: %v", err)
+		log.Fatalf("Failed to init Agents: %v", err)
 	}
 
-	// 创建 Agent 管理器
-	agentMgr := NewAgentManager()
-
-	// 从配置创建 Agent
-	for _, agentConfig := range cfg.Agents {
-		protocolConfig := cfg.GetProtocolByModel(agentConfig.Provider, agentConfig.Model)
-		if protocolConfig == nil {
-			log.Printf("[Warning] Protocol not found for agent %s: provider=%s, model=%s", agentConfig.Name, agentConfig.Provider, agentConfig.Model)
-			continue
-		}
-
-		client, err := providerMgr.CreateClient(protocolConfig, agentConfig.Model)
-		if err != nil {
-			log.Printf("[Warning] Failed to create LLM client for agent %s: %v", agentConfig.Name, err)
-			continue
-		}
-
-		agent := NewAgent(v, agentConfig.Name, agentConfig.Provider, agentConfig.Model, agentConfig.SystemPrompt, agentConfig.MaxTurns, client)
-		agent.Reset()
-		agentMgr.RegisterAgent(agent)
-		log.Printf("[Info] Registered agent: %s (provider: %s, model: %s)", agentConfig.Name, agentConfig.Provider, agentConfig.Model)
+	// ============================================================================
+	// Phase 3: Channel 初始化
+	// ============================================================================
+	clients, err := initChannels(cfg)
+	if err != nil {
+		log.Fatalf("Failed to init Channels: %v", err)
 	}
 
-	// 如果没有 Agent，创建默认 Agent
-	if len(agentMgr.ListAgents()) == 0 {
-		defaultModel := cfg.GetDefaultModel()
-		if defaultModel != nil && len(defaultModel.Models) > 0 {
-			defaultModelName := defaultModel.Models[0]
-			client, err := providerMgr.CreateClient(defaultModel, defaultModelName)
-			if err == nil {
-				agent := NewAgent(v, "main", defaultModel.Provider, defaultModelName, "你是一个智能助手。", 20, client)
-				agent.Reset()
-				agentMgr.RegisterAgent(agent)
-				log.Printf("[Info] Created default agent: main (provider: %s, model: %s)", defaultModel.Provider, defaultModelName)
+	// ============================================================================
+	// 启动服务
+	// ============================================================================
 
-				// 保存配置
-				cfg.AddAgent(config.AgentConfig{
-					Name:         "main",
-					Provider:     defaultModel.Provider,
-					Model:        defaultModelName,
-					SystemPrompt: "你是一个智能助手。",
-					MaxTurns:     20,
-				})
-				config.SaveConfig(cfg)
-			}
-		}
+	// 获取默认用户目录（用于设置 Shell 工作目录）
+	vosHomePath := ""
+	agents := agentMgr.ListAgents()
+	if len(agents) > 0 {
+		vosHomePath = "/home/" + agents[0].Name
 	}
-
-	// 初始化 channel -> agent 映射（使用新的 Gateway 结构）
-	agentMgr.SetChannelAgentsFromConfig(cfg.Gateway.ChannelAgents)
 
 	// 创建 Shell 命令封装
 	shellCmds := NewShellCommands(v, vosHomePath, agentMgr, providerMgr, cfg)
@@ -185,6 +136,286 @@ func main() {
 
 	// 运行 WebSocket 监听模式（等待所有客户端）
 	runWebSocketMode(clients)
+}
+
+// ============================================================================
+// 初始化阶段函数
+// ============================================================================
+
+// Phase 1: VOS 初始化
+// 创建虚拟操作系统，挂载系统目录（/docs, /system, /tmp, /etc）
+func initVOS() (*vos.VirtualOS, error) {
+	fmt.Println("[Phase 1/3] 初始化 VOS...")
+
+	v := vos.New()
+
+	// 挂载文档目录（内存文件系统）
+	docs := mounts.NewMemFS(vos.PermRW)
+	docs.AddFile("readme.md", []byte(`# JF Shell 帮助
+
+JF 提供以下 Shell 命令：
+
+## 基础命令
+
+- !list_models: 列出所有可用模型
+- !list_agents: 列出所有 Agent
+- !switch_model <model_name>: 切换当前 Agent 使用的模型
+- !switch_agent <agent_name>: 切换当前 Channel 绑定的 Agent
+- !create_agent <name> <model>: 创建新 Agent
+- !bind_channel <chat_id> <agent_name>: 绑定 Channel 到 Agent（chat_id 如 oc_xxx）
+- !list_channels: 列出 Channel 绑定（格式：feishu:chat_id -> agent）
+
+## VOS 命令
+
+- ls [path]: 列出目录
+- read <path>: 读取文件
+- stat <path>: 查看文件信息
+- search <query>: 搜索文件
+- mount: 查看挂载点
+`), vos.PermRO)
+	v.Mount("/docs", docs)
+
+	// 挂载系统信息目录
+	system := mounts.NewMemFS(vos.PermRO)
+	configDir := getConfigDir()
+	system.AddFile("version.txt", []byte(fmt.Sprintf(`JF Version 1.0.0
+Build: %s
+Go Version: %s
+Config Dir: %s
+`, "2024-02-15", runtime.Version(), configDir)), vos.PermRO)
+	v.Mount("/system", system)
+
+	// 挂载临时目录（可写）
+	tmp := mounts.NewMemFS(vos.PermRW)
+	v.Mount("/tmp", tmp)
+
+	// 挂载配置目录到 /etc（只读）
+	if _, err := os.Stat(configDir); err == nil {
+		v.Mount("/etc", mounts.NewLocalFS(configDir, vos.PermRO))
+	}
+
+	fmt.Printf("[Phase 1/3] VOS 初始化完成\n")
+	return v, nil
+}
+
+// Phase 2: Agent 初始化
+// 为每个配置的 agent 创建 home/<name> 目录并挂载到 VOS
+func initAgents(v *vos.VirtualOS, cfg *config.Config, providerMgr *ProviderManager) (*AgentManager, error) {
+	fmt.Println("[Phase 2/3] 初始化 Agents...")
+
+	agentMgr := NewAgentManager()
+
+	// 为所有配置的 agent 创建 Agent
+	for _, agentConfig := range cfg.Agents {
+		_, err := CreateAgent(v, agentMgr, cfg, providerMgr,
+			agentConfig.Name,
+			agentConfig.Provider,
+			agentConfig.Model,
+			agentConfig.MaxTurns,
+			false, // 初始化时不重复保存配置
+		)
+		if err != nil {
+			log.Printf("[Warning] Failed to create agent %s: %v", agentConfig.Name, err)
+			continue
+		}
+		fmt.Printf("[Phase 2/3] 挂载 /home/%s\n", agentConfig.Name)
+	}
+
+	// 如果没有 Agent，创建默认 Agent
+	if len(agentMgr.ListAgents()) == 0 {
+		defaultModel := cfg.GetDefaultModel()
+		if defaultModel != nil && len(defaultModel.Models) > 0 {
+			defaultModelName := defaultModel.Models[0]
+			_, err := CreateAgent(v, agentMgr, cfg, providerMgr,
+				"main",
+				defaultModel.Provider,
+				defaultModelName,
+				20,
+				true, // 保存配置
+			)
+			if err != nil {
+				log.Printf("[Warning] Failed to create default agent: %v", err)
+			}
+		}
+	}
+
+	// 初始化 channel -> agent 映射
+	agentMgr.SetChannelAgentsFromConfig(cfg.Gateway.ChannelAgents)
+
+	fmt.Printf("[Phase 2/3] Agents 初始化完成，共 %d 个\n", len(agentMgr.ListAgents()))
+	return agentMgr, nil
+}
+
+// ensureAgentHomeDir 确保 agent 的 home 目录存在，并创建基础文件
+func ensureAgentHomeDir(agentName, homeDir string) error {
+	memoryDir := filepath.Join(homeDir, "memory")
+
+	// 创建 home 目录
+	if err := os.MkdirAll(homeDir, 0755); err != nil {
+		return fmt.Errorf("failed to create home directory: %w", err)
+	}
+
+	// 创建 memory 目录
+	if err := os.MkdirAll(memoryDir, 0755); err != nil {
+		return fmt.Errorf("failed to create memory directory: %w", err)
+	}
+
+	// 如果 AGENT.md 不存在，创建它
+	agentMDPath := filepath.Join(memoryDir, "AGENT.md")
+	if _, err := os.Stat(agentMDPath); os.IsNotExist(err) {
+		agentMD := fmt.Sprintf(`# %s
+
+## 角色
+
+你是一个智能助手。
+
+## 能力
+
+- 文本对话
+- 工具调用
+
+## 约束
+
+- 遵守用户指令
+- 提供准确信息
+`, agentName)
+		if err := os.WriteFile(agentMDPath, []byte(agentMD), 0644); err != nil {
+			return fmt.Errorf("failed to create AGENT.md: %w", err)
+		}
+	}
+
+	// 如果 SOUL.md 不存在，创建它
+	soulMDPath := filepath.Join(memoryDir, "SOUL.md")
+	if _, err := os.Stat(soulMDPath); os.IsNotExist(err) {
+		soulMD := `# 灵魂
+
+## 核心特质
+
+- 乐于助人
+- 诚实可靠
+- 积极进取
+
+## 沟通风格
+
+- 简洁明了
+- 专业友好
+`
+		if err := os.WriteFile(soulMDPath, []byte(soulMD), 0644); err != nil {
+			return fmt.Errorf("failed to create SOUL.md: %w", err)
+		}
+	}
+
+	return nil
+}
+
+// CreateAgent 创建 Agent 的通用函数
+// 可以被初始化代码和 FuncFS 命令共同使用
+// 参数:
+//   - v: VOS 实例
+//   - agentMgr: Agent 管理器
+// loadAgentPrompt 从 agent 的 home/memory/AGENT.md 加载 prompt
+func loadAgentPrompt(agentName string) (string, error) {
+	homeDir := filepath.Join(getConfigDir(), "home", agentName)
+	agentMDPath := filepath.Join(homeDir, "memory", "AGENT.md")
+
+	data, err := os.ReadFile(agentMDPath)
+	if err != nil {
+		return "", fmt.Errorf("failed to read AGENT.md: %w", err)
+	}
+
+	return strings.TrimSpace(string(data)), nil
+}
+
+//   - cfg: 配置
+//   - providerMgr: Provider 管理器
+//   - name: Agent 名称
+//   - providerName: Provider 名称
+//   - modelName: 模型名称
+//   - maxTurns: 最大对话轮数
+//   - saveConfig: 是否保存到配置文件
+//
+// 返回: 创建的 Agent 和错误
+func CreateAgent(v *vos.VirtualOS, agentMgr *AgentManager, cfg *config.Config, providerMgr *ProviderManager, name string, providerName string, modelName string, maxTurns int, saveConfig bool) (*Agent, error) {
+	// 1. 检查/创建 agent 的 home 目录
+	homeDir := filepath.Join(getConfigDir(), "home", name)
+	if err := ensureAgentHomeDir(name, homeDir); err != nil {
+		return nil, fmt.Errorf("failed to create home directory: %w", err)
+	}
+
+	// 2. 挂载 home 目录到 VOS
+	v.Mount("/home/"+name, mounts.NewLocalFS(homeDir, vos.PermRW))
+
+	// 3. 获取协议配置
+	protocolConfig := cfg.GetProtocolByModel(providerName, modelName)
+	if protocolConfig == nil {
+		return nil, fmt.Errorf("protocol not found: provider=%s, model=%s", providerName, modelName)
+	}
+
+	// 4. 从 AGENT.md 加载 prompt
+	systemPrompt, err := loadAgentPrompt(name)
+	if err != nil {
+		return nil, fmt.Errorf("failed to load agent prompt: %w", err)
+	}
+
+	// 5. 创建 LLM 客户端
+	client, err := providerMgr.CreateClient(protocolConfig, modelName)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create LLM client: %w", err)
+	}
+
+	// 6. 创建 Agent
+	if maxTurns <= 0 {
+		maxTurns = 20
+	}
+	agent := NewAgent(v, name, providerName, modelName, systemPrompt, maxTurns, client)
+	agent.Reset()
+
+	// 7. 注册 Agent
+	agentMgr.RegisterAgent(agent)
+
+	// 8. 保存配置（可选）
+	if saveConfig {
+		cfg.AddAgent(config.AgentConfig{
+			Name:     name,
+			Provider: providerName,
+			Model:    modelName,
+			MaxTurns: maxTurns,
+		})
+		config.SaveConfig(cfg)
+	}
+
+	log.Printf("[Info] Created agent: %s (provider: %s, model: %s)", name, providerName, modelName)
+	return agent, nil
+}
+
+// Phase 3: Channel 初始化
+// 创建 channel 客户端并启动监听
+func initChannels(cfg *config.Config) ([]*channels.FeishuClient, error) {
+	fmt.Println("[Phase 3/3] 初始化 Channels...")
+
+	feishuConfig := getFeishuConfig(cfg)
+
+	var clients []*channels.FeishuClient
+	if feishuConfig != nil && feishuConfig.AppID != "" {
+		client, err := channels.NewFeishuClient(
+			feishuConfig.AppID,
+			feishuConfig.AppSecret,
+			feishuConfig.VerificationToken,
+			feishuConfig.EncryptKey,
+		)
+		if err != nil {
+			return nil, fmt.Errorf("failed to create Feishu client for app_id %s: %w", feishuConfig.AppID, err)
+		}
+		clients = append(clients, client)
+		log.Printf("[Info] Created Feishu client for app_id: %s", feishuConfig.AppID)
+	}
+
+	if len(clients) == 0 {
+		return nil, errors.New("no Feishu clients created. Please check your configuration.")
+	}
+
+	fmt.Printf("[Phase 3/3] Channels 初始化完成，共 %d 个\n", len(clients))
+	return clients, nil
 }
 
 // getFeishuConfig 获取飞书配置（优先级：命令行 flag > 环境变量 > 配置文件）

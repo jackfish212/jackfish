@@ -74,7 +74,7 @@ func (sc *ShellCommands) registerAdminCommands() {
 	})
 	sc.sbin.RegisterFunc("create_agent", sc.createAgentCmd, mounts.FuncMeta{
 		Description: "创建新 Agent",
-		Usage:       "create_agent <name> <model_name>",
+		Usage:       "create_agent <name> <provider> <model>",
 	})
 	sc.sbin.RegisterFunc("bind_channel", sc.bindChannelCmd, mounts.FuncMeta{
 		Description: "绑定 Channel 到 Agent",
@@ -205,6 +205,14 @@ func (sc *ShellCommands) listModelsCmd(ctx context.Context, args []string, stdin
 	return sb.String(), nil
 }
 
+// getFirstProviderModel 返回第一个可用的 provider 和 model
+func (sc *ShellCommands) getFirstProviderModel() (provider string, model string) {
+	if len(sc.cfg.Models) > 0 && len(sc.cfg.Models[0].Models) > 0 {
+		return sc.cfg.Models[0].Provider, sc.cfg.Models[0].Models[0]
+	}
+	return "", ""
+}
+
 // listAgentsCmd 列出所有 Agent
 func (sc *ShellCommands) listAgentsCmd(ctx context.Context, args []string, stdin string) (string, error) {
 	var sb strings.Builder
@@ -261,100 +269,46 @@ func (sc *ShellCommands) switchAgentCmd(ctx context.Context, args []string, stdi
 // createAgentCmd 创建新 Agent
 func (sc *ShellCommands) createAgentCmd(ctx context.Context, args []string, stdin string) (string, error) {
 	if len(args) < 3 {
-		return "用法: !create_agent <name> <provider_name> <model_name>", nil
+		// 获取可选的 provider 和 model 列表
+		modelsInfo, _ := sc.listModelsCmd(ctx, nil, "")
+		agentsInfo, _ := sc.listAgentsCmd(ctx, nil, "")
+
+		// 获取第一个可用的 provider 和 model
+		firstProvider, firstModel := sc.getFirstProviderModel()
+		exampleCmd := ""
+		if firstProvider != "" && firstModel != "" {
+			exampleCmd = fmt.Sprintf("示例: !create_agent myagent %s %s", firstProvider, firstModel)
+		}
+
+		return fmt.Sprintf(`用法: !create_agent <name> <provider_name> <model_name>
+
+%s
+%s
+%s`, modelsInfo, agentsInfo, exampleCmd), nil
 	}
 
 	name := args[0]
 	providerName := args[1]
 	modelName := args[2]
 
-	// 检查协议是否存在
-	protocolConfig := sc.cfg.GetProtocolByModel(providerName, modelName)
-	if protocolConfig == nil {
-		return fmt.Sprintf("协议不存在: provider=%s, model=%s", providerName, modelName), nil
+	// 检查 agent 是否已存在
+	if _, exists := sc.agentMgr.GetAgent(name); exists {
+		return fmt.Sprintf("Agent %s 已存在", name), nil
 	}
 
-	// 创建 LLM 客户端
-	client, err := sc.providerMgr.CreateClient(protocolConfig, modelName)
+	// 使用通用 CreateAgent 函数创建 Agent
+	_, err := CreateAgent(sc.v, sc.agentMgr, sc.cfg, sc.providerMgr,
+		name,
+		providerName,
+		modelName,
+		20,
+		true, // 保存到配置
+	)
 	if err != nil {
-		return fmt.Sprintf("创建客户端失败: %v", err), nil
+		return fmt.Sprintf("创建 Agent 失败: %v", err), nil
 	}
 
-	// 创建 Agent
-	agent := NewAgent(sc.v, name, providerName, modelName, "你是一个智能助手。", 20, client)
-	agent.Reset()
-
-	// 注册 Agent
-	sc.agentMgr.RegisterAgent(agent)
-
-	// 初始化 Agent 的 home 目录和 memory 文件
-	if err := sc.initAgentHome(name); err != nil {
-		return fmt.Sprintf("已创建 Agent: %s，但初始化 home 目录失败: %v", name, err), nil
-	}
-
-	// 保存配置
-	sc.cfg.AddAgent(config.AgentConfig{
-		Name:         name,
-		Provider:     providerName,
-		Model:        modelName,
-		SystemPrompt: "你是一个智能助手。",
-		MaxTurns:     20,
-	})
-	config.SaveConfig(sc.cfg)
-
-	return fmt.Sprintf("已创建 Agent: %s (provider: %s, model: %s)", name, providerName, modelName), nil
-}
-
-// initAgentHome 初始化 Agent 的 home 目录，包括 memory 目录和基础文件
-func (sc *ShellCommands) initAgentHome(agentName string) error {
-	homeDir := filepath.Join(getConfigDir(), "home", agentName)
-	memoryDir := filepath.Join(homeDir, "memory")
-
-	// 创建 memory 目录
-	if err := os.MkdirAll(memoryDir, 0755); err != nil {
-		return fmt.Errorf("failed to create memory directory: %v", err)
-	}
-
-	// 创建 AGENT.md
-	agentMD := fmt.Sprintf(`# %s
-
-## 角色
-
-你是一个智能助手。
-
-## 能力
-
-- 文本对话
-- 工具调用
-
-## 约束
-
-- 遵守用户指令
-- 提供准确信息
-`, agentName)
-	if err := os.WriteFile(filepath.Join(memoryDir, "AGENT.md"), []byte(agentMD), 0644); err != nil {
-		return fmt.Errorf("failed to create AGENT.md: %v", err)
-	}
-
-	// 创建 SOUL.md
-	soulMD := `# 灵魂
-
-## 核心特质
-
-- 乐于助人
-- 诚实可靠
-- 积极进取
-
-## 沟通风格
-
-- 简洁明了
-- 专业友好
-`
-	if err := os.WriteFile(filepath.Join(memoryDir, "SOUL.md"), []byte(soulMD), 0644); err != nil {
-		return fmt.Errorf("failed to create SOUL.md: %v", err)
-	}
-
-	return nil
+	return fmt.Sprintf("已创建 Agent: %s (provider: %s, model: %s)\n挂载路径: /home/%s", name, providerName, modelName, name), nil
 }
 
 // bindChannelCmd 绑定 Channel 到 Agent（使用 "im_type:chat_id" 格式，如 "feishu:oc_xxx"）

@@ -126,11 +126,10 @@ type ProtocolConfig struct {
 
 // AgentConfig Agent 配置
 type AgentConfig struct {
-	Name         string `json:"name"`          // Agent 名称
-	Provider     string `json:"provider"`      // 使用的 provider 名称
-	Model        string `json:"model"`         // 使用的模型名称
-	SystemPrompt string `json:"system_prompt"` // System prompt
-	MaxTurns     int    `json:"max_turns"`     // 最大会话轮次
+	Name     string `json:"name"`     // Agent 名称
+	Provider string `json:"provider"` // 使用的 provider 名称
+	Model    string `json:"model"`    // 使用的模型名称
+	MaxTurns int    `json:"max_turns"` // 最大会话轮次
 }
 
 // FeishuAppConfig 飞书单应用配置

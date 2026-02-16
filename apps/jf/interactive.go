@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/jackfish212/jackfish/config"
@@ -167,13 +168,20 @@ agentConfig:
 		// 创建默认 Agent
 		if defaultProtocol := cfg.GetDefaultModel(); defaultProtocol != nil && len(defaultProtocol.Models) > 0 {
 			cfg.AddAgent(config.AgentConfig{
-				Name:         "main",
-				Provider:     defaultProtocol.Provider,
-				Model:        defaultProtocol.Models[0],
-				SystemPrompt: "你是一个智能助手，可以帮助用户完成各种任务。",
-				MaxTurns:     20,
+				Name:     "main",
+				Provider: defaultProtocol.Provider,
+				Model:    defaultProtocol.Models[0],
+				MaxTurns: 20,
 			})
 			fmt.Println("已创建默认 Agent: main")
+		}
+	}
+
+	// 为所有配置的 agent 确保 home 目录和 AGENT.md 存在
+	for _, a := range cfg.Agents {
+		homeDir := filepath.Join(getConfigDir(), "home", a.Name)
+		if err := ensureAgentHomeDir(a.Name, homeDir); err != nil {
+			return nil, fmt.Errorf("failed to create agent home: %w", err)
 		}
 	}
 
