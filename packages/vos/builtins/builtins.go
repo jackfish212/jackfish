@@ -52,6 +52,10 @@ func RegisterBuiltins(v *vos.VirtualOS, mountPath string) error {
 		Description: "Show full path of command",
 		Usage:       "which <command>...",
 	})
+	fs.RegisterExecFunc("find", builtinFind(v), mounts.FuncMeta{
+		Description: "Search for files in a directory hierarchy",
+		Usage:       "find [path] [-name PATTERN] [-type f|d] [-maxdepth N]",
+	})
 
 	return v.Mount(mountPath, fs)
 }

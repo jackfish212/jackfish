@@ -678,3 +678,114 @@ func TestShellWhich(t *testing.T) {
 		}
 	})
 }
+
+// TestShellFindWithBuiltins 验证 find 命令。
+// 用户故事：用户想要在目录树中查找特定名称或类型的文件。
+func TestShellFindWithBuiltins(t *testing.T) {
+	ctx := context.Background()
+	v := vos.New()
+	mem := mounts.NewMemFS(vos.PermRW)
+	// Create directory structure:
+	// /mem/
+	//   file.txt
+	//   readme.md
+	//   subdir/
+	//     data.json
+	//     script.go
+	//   docs/
+	//     guide.md
+	mem.AddFile("file.txt", []byte("content"), vos.PermRO)
+	mem.AddFile("readme.md", []byte("# Readme"), vos.PermRO)
+	mem.AddDir("subdir")
+	mem.AddFile("subdir/data.json", []byte("{}"), vos.PermRO)
+	mem.AddFile("subdir/script.go", []byte("package main"), vos.PermRO)
+	mem.AddDir("docs")
+	mem.AddFile("docs/guide.md", []byte("# Guide"), vos.PermRO)
+	if err := v.Mount("/mem", mem); err != nil {
+		t.Fatal(err)
+	}
+	s := v.Shell()
+
+	t.Run("用户想要查找所有文件", func(t *testing.T) {
+		result := s.Execute(ctx, "find /mem")
+		if result.Code != 0 {
+			t.Fatalf("find failed: %s", result.Output)
+		}
+		// Should contain several paths
+		if !strings.Contains(result.Output, "file.txt") {
+			t.Errorf("should contain file.txt: %s", result.Output)
+		}
+		if !strings.Contains(result.Output, "subdir") {
+			t.Errorf("should contain subdir: %s", result.Output)
+		}
+	})
+
+	t.Run("用户想要按名称查找匹配的文件", func(t *testing.T) {
+		result := s.Execute(ctx, "find /mem -name \"*.md\"")
+		if result.Code != 0 {
+			t.Fatalf("find -name failed: %s", result.Output)
+		}
+		if !strings.Contains(result.Output, "readme.md") {
+			t.Errorf("should contain readme.md: %s", result.Output)
+		}
+		if !strings.Contains(result.Output, "guide.md") {
+			t.Errorf("should contain guide.md: %s", result.Output)
+		}
+		// Should NOT contain .go files
+		if strings.Contains(result.Output, "script.go") {
+			t.Errorf("should NOT contain script.go: %s", result.Output)
+		}
+	})
+
+	t.Run("用户想要只查找文件", func(t *testing.T) {
+		result := s.Execute(ctx, "find /mem -type f -name \"*.go\"")
+		if result.Code != 0 {
+			t.Fatalf("find -type f failed: %s", result.Output)
+		}
+		if !strings.Contains(result.Output, "script.go") {
+			t.Errorf("should contain script.go: %s", result.Output)
+		}
+	})
+
+	t.Run("用户想要只查找目录", func(t *testing.T) {
+		result := s.Execute(ctx, "find /mem -type d")
+		if result.Code != 0 {
+			t.Fatalf("find -type d failed: %s", result.Output)
+		}
+		if !strings.Contains(result.Output, "subdir") {
+			t.Errorf("should contain subdir: %s", result.Output)
+		}
+		if !strings.Contains(result.Output, "docs") {
+			t.Errorf("should contain docs: %s", result.Output)
+		}
+		// Should NOT contain files
+		if strings.Contains(result.Output, "file.txt") {
+			t.Errorf("should NOT contain file.txt: %s", result.Output)
+		}
+	})
+
+	t.Run("用户使用-maxdepth限制搜索深度", func(t *testing.T) {
+		result := s.Execute(ctx, "find /mem -maxdepth 1")
+		if result.Code != 0 {
+			t.Fatalf("find -maxdepth failed: %s", result.Output)
+		}
+		// Should contain top-level items
+		if !strings.Contains(result.Output, "file.txt") {
+			t.Errorf("should contain file.txt: %s", result.Output)
+		}
+		// Should NOT contain subdir contents
+		if strings.Contains(result.Output, "data.json") {
+			t.Errorf("should NOT contain nested files: %s", result.Output)
+		}
+	})
+
+	t.Run("用户使用-help查看帮助", func(t *testing.T) {
+		result := s.Execute(ctx, "find -h")
+		if result.Code != 0 {
+			t.Fatalf("find -h failed: %s", result.Output)
+		}
+		if !strings.Contains(result.Output, "Usage:") {
+			t.Errorf("should contain Usage: %s", result.Output)
+		}
+	})
+}
