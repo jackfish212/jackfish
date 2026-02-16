@@ -16,6 +16,7 @@ type Agent struct {
 	Provider     string
 	Model        string
 	SystemPrompt string
+	MaxTurns     int
 
 	v        *vos.VirtualOS
 	shell    *vos.Shell
@@ -26,15 +27,21 @@ type Agent struct {
 }
 
 // NewAgent 创建新的 Agent
-func NewAgent(v *vos.VirtualOS, name string, provider string, model string, systemPrompt string, llmClient llm.Client) *Agent {
+func NewAgent(v *vos.VirtualOS, name string, provider string, model string, systemPrompt string, maxTurns int, llmClient llm.Client) *Agent {
 	shell := v.Shell()
 	shell.Env.Set("PATH", "/bin:/tools")
+
+	// 默认值为 20
+	if maxTurns <= 0 {
+		maxTurns = 20
+	}
 
 	return &Agent{
 		Name:         name,
 		Provider:     provider,
 		Model:        model,
 		SystemPrompt: systemPrompt,
+		MaxTurns:     maxTurns,
 		v:            v,
 		shell:        shell,
 		llm:          llmClient,
@@ -66,7 +73,7 @@ func (a *Agent) Process(ctx context.Context, userMessage string, outputChan chan
 	})
 	a.msgMu.Unlock()
 
-	maxRounds := 10
+	maxRounds := a.MaxTurns
 
 	for round := 1; round <= maxRounds; round++ {
 		// 发送请求到 LLM
@@ -80,6 +87,7 @@ func (a *Agent) Process(ctx context.Context, userMessage string, outputChan chan
 		// 使用非流式输出
 		resp, err := a.llm.Chat(ctx, req)
 		if err != nil {
+			fmt.Printf("[Agent] LLM chat error: %v\n", err)
 			return fmt.Errorf("chat failed: %w", err)
 		}
 

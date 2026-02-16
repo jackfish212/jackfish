@@ -248,7 +248,7 @@ func (sc *ShellCommands) createAgentCmd(ctx context.Context, args []string, stdi
 	}
 
 	// 创建 Agent
-	agent := NewAgent(sc.v, name, providerName, protocolConfig.Model, "你是一个智能助手。", client)
+	agent := NewAgent(sc.v, name, providerName, protocolConfig.Model, "你是一个智能助手。", 20, client)
 	agent.Reset()
 
 	// 注册 Agent
@@ -259,6 +259,7 @@ func (sc *ShellCommands) createAgentCmd(ctx context.Context, args []string, stdi
 		Name:         name,
 		Provider:     providerName,
 		SystemPrompt: "你是一个智能助手。",
+		MaxTurns:     20,
 	})
 	SaveConfig(sc.config)
 

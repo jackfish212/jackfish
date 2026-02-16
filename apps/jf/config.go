@@ -36,6 +36,7 @@ type AgentConfig struct {
 	Name         string `json:"name"`         // Agent 名称
 	Provider     string `json:"provider"`    // 使用的 provider 名称
 	SystemPrompt string `json:"system_prompt"` // System prompt
+	MaxTurns     int    `json:"max_turns"`   // 最大会话轮次
 }
 
 // FeishuConfig 飞书配置
@@ -79,7 +80,14 @@ func LoadConfig() (*Config, error) {
 
 	if err != nil {
 		// 配置文件不存在，返回默认配置
-		return DefaultConfig(), nil
+		cfg := DefaultConfig()
+		// 设置默认 Agent MaxTurns 为 20
+		for i := range cfg.Agents {
+			if cfg.Agents[i].MaxTurns == 0 {
+				cfg.Agents[i].MaxTurns = 20
+			}
+		}
+		return cfg, nil
 	}
 
 	var cfg Config
@@ -90,6 +98,23 @@ func LoadConfig() (*Config, error) {
 	// 确保 Channels 初始化
 	if cfg.Channels == nil {
 		cfg.Channels = make(map[string]string)
+	}
+
+	// 为未设置 MaxTurns 的 Agent 设置默认值 20
+	hasChanges := false
+	for i := range cfg.Agents {
+		if cfg.Agents[i].MaxTurns == 0 {
+			cfg.Agents[i].MaxTurns = 20
+			hasChanges = true
+		}
+	}
+
+	// 如果有默认值被设置，保存配置文件
+	if hasChanges {
+		if err := SaveConfig(&cfg); err != nil {
+			// 保存失败不影响使用，只打印警告
+			fmt.Printf("警告: 保存默认 MaxTurns 失败: %v\n", err)
+		}
 	}
 
 	return &cfg, nil

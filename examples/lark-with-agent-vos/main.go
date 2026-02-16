@@ -203,6 +203,7 @@ func (a *Agent) Process(ctx context.Context, userMessage string, outputChan chan
 		// 使用非流式输出（参考 llm-with-vos 示例）
 		resp, err := a.llm.Chat(ctx, req)
 		if err != nil {
+			fmt.Printf("[Agent] LLM chat error: %v\n", err)
 			return fmt.Errorf("chat failed: %w", err)
 		}
 
