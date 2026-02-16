@@ -101,11 +101,15 @@ func DefaultConfig() *Config {
 
 // LoadConfig 加载配置文件
 func LoadConfig() (*Config, error) {
+	homeDir := os.Getenv("HOME")
+	if homeDir == "" {
+		homeDir = os.Getenv("USERPROFILE")
+	}
 	return LoadConfigFromPaths([]string{
+		filepath.Join(homeDir, ".jf", "config.json"),
+		"~/.jf/config.json",
 		".jf/config.json",
 		"./.jf/config.json",
-		"~/.jf/config.json",
-		filepath.Join(os.Getenv("HOME"), ".jf", "config.json"),
 	})
 }
 
@@ -179,7 +183,12 @@ func LoadConfigFromPaths(paths []string) (*Config, error) {
 
 // SaveConfig 保存配置到文件
 func SaveConfig(cfg *Config) error {
-	return SaveConfigToPath(cfg, ".jf/config.json")
+	homeDir := os.Getenv("HOME")
+	if homeDir == "" {
+		homeDir = os.Getenv("USERPROFILE")
+	}
+	configPath := filepath.Join(homeDir, ".jf", "config.json")
+	return SaveConfigToPath(cfg, configPath)
 }
 
 // SaveConfigToPath 保存配置到指定路径
