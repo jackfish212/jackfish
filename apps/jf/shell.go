@@ -3,11 +3,27 @@ package main
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 
 	vos "jack-fish/vos"
 	"jack-fish/vos/mounts"
 )
+
+// getConfigDir 获取配置目录路径 (.jf)
+func getConfigDir() string {
+	// 优先使用当前目录下的 .jf
+	if _, err := os.Stat(".jf"); err == nil {
+		return ".jf"
+	}
+	// 其次使用 home 目录下的 .jf
+	homeDir := os.Getenv("HOME")
+	if homeDir != "" {
+		return filepath.Join(homeDir, ".jf")
+	}
+	return ".jf"
+}
 
 // ShellCommands 定义 VOS Shell 命令封装
 type ShellCommands struct {
@@ -119,6 +135,12 @@ Go Version: 1.24.0
 	tmp := mounts.NewMemFS(vos.PermRW)
 	v.Mount("/tmp", tmp)
 
+	// 挂载用户目录 .jf/home 到 /home
+	homeDir := filepath.Join(getConfigDir(), "home")
+	if _, err := os.Stat(homeDir); err == nil {
+		v.Mount("/home", mounts.NewLocalFS(homeDir, vos.PermRW))
+	}
+
 	return v
 }
 
@@ -226,7 +248,7 @@ func (sc *ShellCommands) createAgentCmd(ctx context.Context, args []string, stdi
 	}
 
 	// 创建 Agent
-	agent := NewAgent(sc.v, name, providerName, "你是一个智能助手。", client)
+	agent := NewAgent(sc.v, name, providerName, protocolConfig.Model, "你是一个智能助手。", client)
 	agent.Reset()
 
 	// 注册 Agent

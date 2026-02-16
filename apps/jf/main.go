@@ -85,7 +85,7 @@ func main() {
 			continue
 		}
 
-		agent := NewAgent(v, agentConfig.Name, agentConfig.Provider, agentConfig.SystemPrompt, client)
+		agent := NewAgent(v, agentConfig.Name, agentConfig.Provider, protocolConfig.Model, agentConfig.SystemPrompt, client)
 		agent.Reset()
 		agentMgr.RegisterAgent(agent)
 		log.Printf("[Info] Registered agent: %s (provider: %s)", agentConfig.Name, agentConfig.Provider)
@@ -97,7 +97,7 @@ func main() {
 		if defaultModel != nil {
 			client, err := providerMgr.CreateClient(defaultModel)
 			if err == nil {
-				agent := NewAgent(v, "main", defaultModel.Provider, "你是一个智能助手。", client)
+				agent := NewAgent(v, "main", defaultModel.Provider, defaultModel.Model, "你是一个智能助手。", client)
 				agent.Reset()
 				agentMgr.RegisterAgent(agent)
 				log.Printf("[Info] Created default agent: main (provider: %s)", defaultModel.Provider)
