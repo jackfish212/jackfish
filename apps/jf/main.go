@@ -74,39 +74,41 @@ func main() {
 
 	// 从配置创建 Agent
 	for _, agentConfig := range cfg.Agents {
-		protocolConfig := cfg.GetProtocol(agentConfig.Provider)
+		protocolConfig := cfg.GetProtocolByModel(agentConfig.Provider, agentConfig.Model)
 		if protocolConfig == nil {
-			log.Printf("[Warning] Protocol not found for agent %s: %s", agentConfig.Name, agentConfig.Provider)
+			log.Printf("[Warning] Protocol not found for agent %s: provider=%s, model=%s", agentConfig.Name, agentConfig.Provider, agentConfig.Model)
 			continue
 		}
 
-		client, err := providerMgr.CreateClient(protocolConfig)
+		client, err := providerMgr.CreateClient(protocolConfig, agentConfig.Model)
 		if err != nil {
 			log.Printf("[Warning] Failed to create LLM client for agent %s: %v", agentConfig.Name, err)
 			continue
 		}
 
-		agent := NewAgent(v, agentConfig.Name, agentConfig.Provider, protocolConfig.Model, agentConfig.SystemPrompt, agentConfig.MaxTurns, client)
+		agent := NewAgent(v, agentConfig.Name, agentConfig.Provider, agentConfig.Model, agentConfig.SystemPrompt, agentConfig.MaxTurns, client)
 		agent.Reset()
 		agentMgr.RegisterAgent(agent)
-		log.Printf("[Info] Registered agent: %s (provider: %s)", agentConfig.Name, agentConfig.Provider)
+		log.Printf("[Info] Registered agent: %s (provider: %s, model: %s)", agentConfig.Name, agentConfig.Provider, agentConfig.Model)
 	}
 
 	// 如果没有 Agent，创建默认 Agent
 	if len(agentMgr.ListAgents()) == 0 {
 		defaultModel := cfg.GetDefaultModel()
-		if defaultModel != nil {
-			client, err := providerMgr.CreateClient(defaultModel)
+		if defaultModel != nil && len(defaultModel.Models) > 0 {
+			defaultModelName := defaultModel.Models[0]
+			client, err := providerMgr.CreateClient(defaultModel, defaultModelName)
 			if err == nil {
-				agent := NewAgent(v, "main", defaultModel.Provider, defaultModel.Model, "你是一个智能助手。", 20, client)
+				agent := NewAgent(v, "main", defaultModel.Provider, defaultModelName, "你是一个智能助手。", 20, client)
 				agent.Reset()
 				agentMgr.RegisterAgent(agent)
-				log.Printf("[Info] Created default agent: main (provider: %s)", defaultModel.Provider)
+				log.Printf("[Info] Created default agent: main (provider: %s, model: %s)", defaultModel.Provider, defaultModelName)
 
 				// 保存配置
 				cfg.AddAgent(config.AgentConfig{
 					Name:         "main",
 					Provider:     defaultModel.Provider,
+					Model:        defaultModelName,
 					SystemPrompt: "你是一个智能助手。",
 					MaxTurns:     20,
 				})

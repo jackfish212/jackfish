@@ -51,7 +51,7 @@ func InteractiveConfig(cfg *config.Config, reader *bufio.Reader) (*config.Config
 	if len(cfg.Models) > 0 {
 		fmt.Println("已有协议配置:")
 		for _, p := range cfg.Models {
-			fmt.Printf("  - %s (%s/%s)\n", p.Provider, p.Protocol, p.Model)
+			fmt.Printf("  - %s (%s/%v)\n", p.Provider, p.Protocol, p.Models)
 		}
 		fmt.Print("是否添加新协议? (y/n): ")
 		confirm, _ := reader.ReadString('\n')
@@ -140,7 +140,7 @@ func InteractiveConfig(cfg *config.Config, reader *bufio.Reader) (*config.Config
 			Protocol: protocol,
 			APIKey:   apiKey,
 			BaseURL:  baseURL,
-			Model:    model,
+			Models:   []string{model},
 		})
 
 		fmt.Print("  继续添加协议? (y/n): ")
@@ -163,10 +163,11 @@ agentConfig:
 		}
 	} else {
 		// 创建默认 Agent
-		if defaultProtocol := cfg.GetDefaultModel(); defaultProtocol != nil {
+		if defaultProtocol := cfg.GetDefaultModel(); defaultProtocol != nil && len(defaultProtocol.Models) > 0 {
 			cfg.AddAgent(config.AgentConfig{
 				Name:         "main",
 				Provider:     defaultProtocol.Provider,
+				Model:        defaultProtocol.Models[0],
 				SystemPrompt: "你是一个智能助手，可以帮助用户完成各种任务。",
 				MaxTurns:     20,
 			})

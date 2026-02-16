@@ -21,9 +21,10 @@ func NewProviderManager() *ProviderManager {
 }
 
 // CreateClient 为指定协议创建 LLM 客户端
-func (pm *ProviderManager) CreateClient(protocolConfig *config.ProtocolConfig) (llm.Client, error) {
+func (pm *ProviderManager) CreateClient(protocolConfig *config.ProtocolConfig, model string) (llm.Client, error) {
 	// 检查缓存
-	if client, ok := pm.clients[protocolConfig.Provider]; ok {
+	cacheKey := protocolConfig.Provider + "/" + model
+	if client, ok := pm.clients[cacheKey]; ok {
 		return client, nil
 	}
 
@@ -32,7 +33,7 @@ func (pm *ProviderManager) CreateClient(protocolConfig *config.ProtocolConfig) (
 		Provider: protocolConfig.Protocol,
 		APIKey:   protocolConfig.APIKey,
 		BaseURL:  protocolConfig.BaseURL,
-		Model:    protocolConfig.Model,
+		Model:    model,
 	}
 
 	// 创建客户端
@@ -42,7 +43,7 @@ func (pm *ProviderManager) CreateClient(protocolConfig *config.ProtocolConfig) (
 	}
 
 	// 缓存客户端
-	pm.clients[protocolConfig.Provider] = client
+	pm.clients[cacheKey] = client
 
 	return client, nil
 }

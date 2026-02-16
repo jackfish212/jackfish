@@ -66,17 +66,18 @@ type Config struct {
 
 // ProtocolConfig 协议配置
 type ProtocolConfig struct {
-	Provider string `json:"provider"`  // provider 名称
-	Protocol string `json:"protocol"`  // 协议类型: openai, anthropic
-	APIKey   string `json:"api_key"`  // API Key
-	BaseURL  string `json:"base_url"` // 自定义 Base URL（可选）
-	Model    string `json:"model"`    // 模型名称
+	Provider string   `json:"provider"` // provider 名称
+	Protocol string   `json:"protocol"` // 协议类型: openai, anthropic
+	APIKey   string   `json:"api_key"` // API Key
+	BaseURL  string   `json:"base_url"`    // 自定义 Base URL（可选）
+	Models   []string `json:"models"`   // 模型名称列表
 }
 
 // AgentConfig Agent 配置
 type AgentConfig struct {
 	Name         string `json:"name"`          // Agent 名称
 	Provider     string `json:"provider"`      // 使用的 provider 名称
+	Model        string `json:"model"`         // 使用的模型名称
 	SystemPrompt string `json:"system_prompt"` // System prompt
 	MaxTurns     int    `json:"max_turns"`    // 最大会话轮次
 }
@@ -236,6 +237,20 @@ func (c *Config) GetProtocol(name string) *ProtocolConfig {
 	for i := range c.Models {
 		if c.Models[i].Provider == name {
 			return &c.Models[i]
+		}
+	}
+	return nil
+}
+
+// GetProtocolByModel 根据 provider 和 model 名称获取协议配置
+func (c *Config) GetProtocolByModel(provider, model string) *ProtocolConfig {
+	for i := range c.Models {
+		if c.Models[i].Provider == provider {
+			for _, m := range c.Models[i].Models {
+				if m == model {
+					return &c.Models[i]
+				}
+			}
 		}
 	}
 	return nil
