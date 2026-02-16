@@ -19,7 +19,7 @@ func builtinWrite(v *vos.VirtualOS) mounts.ExecFunc {
 		if len(args) == 0 {
 			return nil, fmt.Errorf("write: missing path")
 		}
-		cwd := vos.Env(ctx, "CWD")
+		cwd := vos.Env(ctx, "PWD")
 		if cwd == "" {
 			cwd = "/"
 		}

@@ -11,8 +11,8 @@ func init() {
 }
 
 // RegisterBuiltins mounts standard VOS utilities at the given path (e.g. "/bin").
-// These commands are thin wrappers around VOS operations; they read CWD from
-// context (vos.Env(ctx, "CWD")) and handle -h/--help themselves.
+// These commands are thin wrappers around VOS operations; they read PWD from
+// context (vos.Env(ctx, "PWD")) and handle -h/--help themselves.
 func RegisterBuiltins(v *vos.VirtualOS, mountPath string) error {
 	fs := mounts.NewFuncFS()
 

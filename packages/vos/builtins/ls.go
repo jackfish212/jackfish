@@ -20,7 +20,7 @@ func builtinLs(v *vos.VirtualOS) mounts.ExecFunc {
 		// Parse -l and -a flags
 		showLong, showAll, filteredArgs := parseLsFlags(args)
 
-		cwd := vos.Env(ctx, "CWD")
+		cwd := vos.Env(ctx, "PWD")
 		if cwd == "" {
 			cwd = "/"
 		}

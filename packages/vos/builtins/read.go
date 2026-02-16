@@ -19,7 +19,7 @@ func builtinRead(v *vos.VirtualOS) mounts.ExecFunc {
 		if len(args) == 0 {
 			return nil, fmt.Errorf("read: missing path")
 		}
-		cwd := vos.Env(ctx, "CWD")
+		cwd := vos.Env(ctx, "PWD")
 		if cwd == "" {
 			cwd = "/"
 		}

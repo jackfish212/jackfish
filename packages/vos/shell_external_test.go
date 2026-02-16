@@ -491,20 +491,20 @@ func TestShellLogicalOps(t *testing.T) {
 		}
 	})
 
-	t.Run("用户使用cd切换目录后echo $CWD应该获取新的CWD值", func(t *testing.T) {
-		// 初始 CWD 是 /
-		result := s.Execute(ctx, "cd /mem && echo $CWD")
+	t.Run("用户使用cd切换目录后echo $PWD应该获取新的PWD值", func(t *testing.T) {
+		// 初始 PWD 是 /
+		result := s.Execute(ctx, "cd /mem && echo $PWD")
 		if result.Code != 0 {
 			t.Errorf("code = %d, want 0: %s", result.Code, result.Output)
 		}
-		// cd 后 CWD 应该变为 /mem
+		// cd 后 PWD 应该变为 /mem
 		if !strings.Contains(result.Output, "/mem") {
 			t.Errorf("output should contain /mem, got: %s", result.Output)
 		}
 	})
 
-	t.Run("用户使用cd切换目录后echo ${CWD}应该获取新的CWD值", func(t *testing.T) {
-		result := s.Execute(ctx, "cd /mem && echo ${CWD}")
+	t.Run("用户使用cd切换目录后echo ${PWD}应该获取新的PWD值", func(t *testing.T) {
+		result := s.Execute(ctx, "cd /mem && echo ${PWD}")
 		if result.Code != 0 {
 			t.Errorf("code = %d, want 0: %s", result.Code, result.Output)
 		}
