@@ -11,6 +11,7 @@ import (
 	larkdispatcher "github.com/larksuite/oapi-sdk-go/v3/event/dispatcher"
 	larkim "github.com/larksuite/oapi-sdk-go/v3/service/im/v1"
 	larkws "github.com/larksuite/oapi-sdk-go/v3/ws"
+	"github.com/larksuite/oapi-sdk-go/v3/service/contact/v3"
 )
 
 // 飞书消息类型常量
@@ -59,6 +60,7 @@ type InboundMessage struct {
 	ChatType    string            `json:"chat_type"` // group, p2p, etc
 	SenderID    string            `json:"sender_id"`
 	SenderType  string            `json:"sender_type"` // user, bot, etc
+	SenderName  string            `json:"sender_name"` // 发送者名称
 	Content     string            `json:"content"`
 	MessageType string            `json:"message_type"` // text, post, interactive, etc
 	Metadata    map[string]string `json:"metadata,omitempty"`
@@ -133,20 +135,61 @@ func (c *FeishuClient) ValidateCredentials(ctx context.Context) error {
 	return fmt.Errorf("credentials validation failed")
 }
 
+// GetUserInfo 获取用户信息
+func (c *FeishuClient) GetUserInfo(ctx context.Context, userID string) (name string, err error) {
+	if userID == "" {
+		return "", nil
+	}
+
+	req := larkcontact.NewGetUserReqBuilder().
+		UserId(userID).
+		Build()
+
+	resp, err := c.client.Contact.User.Get(ctx, req)
+	if err != nil {
+		return "", fmt.Errorf("failed to get user info: %w", err)
+	}
+
+	if !resp.Success() {
+		return "", fmt.Errorf("api error: code=%d msg=%s", resp.Code, resp.Msg)
+	}
+
+	if resp.Data != nil && resp.Data.User != nil {
+		return stringValue(resp.Data.User.Name), nil
+	}
+
+	return "", nil
+}
+
 // ===== 发送功能 =====
+
+// FormatMention 格式化 @用户的文本
+// userID: 用户的 open_id
+// name: 用户名称（显示用）
+// 返回格式: <at user_id="ou_xxx">Name</at>
+func FormatMention(userID, name string) string {
+	return fmt.Sprintf(`<at user_id="%s">%s</at>`, userID, name)
+}
+
+// FormatMentionAll 格式化 @所有人的文本
+// 返回格式: <at id=all></at>
+func FormatMentionAll() string {
+	return `<at id=all></at>`
+}
 
 // SendText 发送文本消息
 func (c *FeishuClient) SendText(ctx context.Context, receiveID, content string) error {
 	return c.Send(ctx, receiveID, ReceiveIDTypeChatID, MsgTypeText, content)
 }
 
-// ReplyText 回复文本消息（自动判断接收者类型）
+// ReplyText 回复文本消息（自动判断接收者类型，引用原消息）
 func (c *FeishuClient) ReplyText(ctx context.Context, msg *InboundMessage, content string) error {
-	return c.Send(ctx, msg.GetReceiveID(), msg.GetReceiveIDType(), MsgTypeText, content)
+	return c.Send(ctx, msg.GetReceiveID(), msg.GetReceiveIDType(), MsgTypeText, content, msg.MessageID)
 }
 
 // Send 发送消息到指定接收者
-func (c *FeishuClient) Send(ctx context.Context, receiveID, receiveIDType, msgType, content string) error {
+// replyMessageID 不为空时，将作为回复目标消息的 ID（引用消息）
+func (c *FeishuClient) Send(ctx context.Context, receiveID, receiveIDType, msgType, content string, replyMessageID ...string) error {
 	if receiveID == "" {
 		return fmt.Errorf("receiveID is required")
 	}
@@ -161,6 +204,11 @@ func (c *FeishuClient) Send(ctx context.Context, receiveID, receiveIDType, msgTy
 	})
 	if err != nil {
 		return fmt.Errorf("failed to marshal content: %w", err)
+	}
+
+	// 如果提供了回复消息 ID，使用回复接口
+	if len(replyMessageID) > 0 && replyMessageID[0] != "" {
+		return c.replyMessage(ctx, replyMessageID[0], msgType, content)
 	}
 
 	// 构建请求
@@ -184,6 +232,36 @@ func (c *FeishuClient) Send(ctx context.Context, receiveID, receiveIDType, msgTy
 	}
 
 	log.Printf("[Feishu] Message sent to %s: %s", receiveID, content)
+	return nil
+}
+
+// replyMessage 回复指定消息（引用消息）
+func (c *FeishuClient) replyMessage(ctx context.Context, messageID, msgType, content string) error {
+	contentJSON, err := json.Marshal(map[string]string{
+		"text": content,
+	})
+	if err != nil {
+		return fmt.Errorf("failed to marshal content: %w", err)
+	}
+
+	req := larkim.NewReplyMessageReqBuilder().
+		MessageId(messageID).
+		Body(larkim.NewReplyMessageReqBodyBuilder().
+			MsgType(msgType).
+			Content(string(contentJSON)).
+			Build()).
+		Build()
+
+	resp, err := c.client.Im.V1.Message.Reply(ctx, req)
+	if err != nil {
+		return fmt.Errorf("failed to reply message: %w", err)
+	}
+
+	if !resp.Success() {
+		return fmt.Errorf("api error: code=%d msg=%s", resp.Code, resp.Msg)
+	}
+
+	log.Printf("[Feishu] Replied to message %s: %s", messageID, content)
 	return nil
 }
 
@@ -279,6 +357,17 @@ func (c *FeishuClient) handleMessageReceive(_ context.Context, event *larkim.P2M
 		senderID = "unknown"
 	}
 
+	// 获取发送者名称
+	senderName := ""
+	if senderID != "unknown" && sender != nil {
+		// 尝试从 sender 中获取名称
+		if sender.SenderId != nil && sender.SenderId.OpenId != nil {
+			if name, err := c.GetUserInfo(context.Background(), *sender.SenderId.OpenId); err == nil && name != "" {
+				senderName = name
+			}
+		}
+	}
+
 	content := extractMessageContent(message)
 	if content == "" {
 		content = "[empty message]"
@@ -304,6 +393,7 @@ func (c *FeishuClient) handleMessageReceive(_ context.Context, event *larkim.P2M
 		ChatType:    stringValue(message.ChatType),
 		SenderID:    senderID,
 		SenderType:  "user",
+		SenderName:  senderName,
 		Content:     content,
 		MessageType: stringValue(message.MessageType),
 		Metadata:    metadata,
