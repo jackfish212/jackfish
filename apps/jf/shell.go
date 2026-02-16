@@ -138,6 +138,12 @@ Go Version: 1.24.0
 
 	// 挂载用户目录 .jf/home 到 /home
 	homeDir := filepath.Join(getConfigDir(), "home")
+	if _, err := os.Stat(homeDir); err != nil {
+		// 如果目录不存在，创建它
+		if err := os.MkdirAll(homeDir, 0755); err != nil {
+			fmt.Printf("[Warning] Failed to create home directory %s: %v\n", homeDir, err)
+		}
+	}
 	if _, err := os.Stat(homeDir); err == nil {
 		v.Mount("/home", mounts.NewLocalFS(homeDir, vos.PermRW))
 	}
