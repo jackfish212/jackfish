@@ -30,7 +30,7 @@ func (e *ShellEnv) Set(key, value string) {
 }
 
 // Shell provides a command-line interface to VOS operations.
-// It parses command strings and dispatches them: shell builtins (cd, pwd)
+// It parses command strings and dispatches them: shell builtins (cd, pwd, echo)
 // run in-process; all other commands are resolved via PATH and executed
 // through VOS. Call builtins.RegisterBuiltins(v, "/bin") to mount ls, read,
 // write, stat, search, mount, etc. at /bin (see package vos/builtins).
@@ -39,6 +39,10 @@ func (e *ShellEnv) Set(key, value string) {
 //
 //	cd [path]   — change working directory
 //	pwd         — print working directory
+//	echo [args] — print arguments (supports $VAR and ${VAR} expansion)
+//
+// Environment variables: $VAR and ${VAR} are expanded before parsing.
+// Undefined variables expand to empty string.
 //
 // Other commands (e.g. ls, read, cat, write, stat, search, grep, mount)
 // are looked up in Shell.Env.Get("PATH") (default "/bin") and executed via VOS.Exec.
@@ -104,11 +108,15 @@ type ExecResult struct {
 
 // Execute parses and runs a command line, supporting pipes (cmd1 | cmd2)
 // and output redirection (cmd > file, cmd >> file).
+// Also supports $VAR and ${VAR} environment variable expansion.
 func (s *Shell) Execute(ctx context.Context, cmdLine string) *ExecResult {
 	cmdLine = strings.TrimSpace(cmdLine)
 	if cmdLine == "" {
 		return &ExecResult{}
 	}
+
+	// Expand environment variables before parsing
+	cmdLine = s.expandEnvVars(cmdLine)
 
 	segments := splitPipe(cmdLine)
 
@@ -176,6 +184,9 @@ func (s *Shell) executeSingleStream(ctx context.Context, cmdLine string, stdin i
 		return io.NopCloser(strings.NewReader(result.Output)), nil
 	case "pwd":
 		return io.NopCloser(strings.NewReader(s.Env.Get("CWD") + "\n")), nil
+	case "echo":
+		result := s.cmdEcho(cmdArgs)
+		return io.NopCloser(strings.NewReader(result.Output)), nil
 	}
 
 	path, err := s.resolveCommand(ctx, cmd)
@@ -221,6 +232,8 @@ func (s *Shell) executeSingle(ctx context.Context, cmdLine string, stdin io.Read
 		return s.cmdCd(cmdArgs)
 	case "pwd":
 		return &ExecResult{Output: s.Env.Get("CWD") + "\n"}
+	case "echo":
+		return s.cmdEcho(cmdArgs)
 	}
 
 	path, err := s.resolveCommand(ctx, cmd)
@@ -300,6 +313,60 @@ func (s *Shell) cmdCd(args []string) *ExecResult {
 	}
 	s.Env.Set("CWD", s.absPath(args[0]))
 	return &ExecResult{}
+}
+
+// cmdEcho prints its arguments separated by spaces, with a trailing newline.
+func (s *Shell) cmdEcho(args []string) *ExecResult {
+	return &ExecResult{Output: strings.Join(args, " ") + "\n"}
+}
+
+// expandEnvVars replaces $VAR and ${VAR} with their values from ShellEnv.
+func (s *Shell) expandEnvVars(cmdLine string) string {
+	var result strings.Builder
+	for i := 0; i < len(cmdLine); i++ {
+		if cmdLine[i] == '$' && i+1 < len(cmdLine) {
+			// Check for ${VAR} syntax
+			if i+1 < len(cmdLine) && cmdLine[i+1] == '{' {
+				// Find closing }
+				end := strings.Index(cmdLine[i+2:], "}")
+				if end == -1 {
+					// No closing }, treat as literal
+					result.WriteByte(cmdLine[i])
+					i++
+					continue
+				}
+				varName := cmdLine[i+2 : i+2+end]
+				if val := s.Env.Get(varName); val != "" {
+					result.WriteString(val)
+				}
+				i += 2 + end // skip ${VAR}
+				continue
+			}
+			// Check for $VAR syntax (alphanumeric or underscore)
+			start := i + 1
+			for start < len(cmdLine) && (isAlnumOrUnderscore(cmdLine[start])) {
+				start++
+			}
+			if start == i+1 {
+				// No valid variable name after $, keep $ as literal
+				result.WriteByte(cmdLine[i])
+				i++
+				continue
+			}
+			varName := cmdLine[i+1 : start]
+			if val := s.Env.Get(varName); val != "" {
+				result.WriteString(val)
+			}
+			i = start - 1 // continue from the position after variable name
+			continue
+		}
+		result.WriteByte(cmdLine[i])
+	}
+	return result.String()
+}
+
+func isAlnumOrUnderscore(ch byte) bool {
+	return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_'
 }
 
 // -----------------------------------------------------------------------

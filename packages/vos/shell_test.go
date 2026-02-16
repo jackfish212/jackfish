@@ -178,6 +178,58 @@ func TestShellCd(t *testing.T) {
 	})
 }
 
+// TestShellEcho 验证 echo 命令和环境变量展开功能。
+// 用户故事：用户想要输出文本或使用环境变量。
+func TestShellEcho(t *testing.T) {
+	ctx := context.Background()
+	v := New()
+	s := NewShell(v)
+
+	t.Run("用户想要输出简单文本", func(t *testing.T) {
+		result := s.Execute(ctx, "echo hello world")
+		if result.Output != "hello world\n" {
+			t.Errorf("output = %q, want %q", result.Output, "hello world\n")
+		}
+	})
+
+	t.Run("用户想要使用 $VAR 环境变量", func(t *testing.T) {
+		s.Env.Set("NAME", "Alice")
+		result := s.Execute(ctx, "echo hello $NAME")
+		if result.Output != "hello Alice\n" {
+			t.Errorf("output = %q, want %q", result.Output, "hello Alice\n")
+		}
+	})
+
+	t.Run("用户想要使用 ${VAR} 环境变量", func(t *testing.T) {
+		s.Env.Set("GREETING", "Hi")
+		result := s.Execute(ctx, "echo ${GREETING} there")
+		if result.Output != "Hi there\n" {
+			t.Errorf("output = %q, want %q", result.Output, "Hi there\n")
+		}
+	})
+
+	t.Run("用户想要输出空文本", func(t *testing.T) {
+		result := s.Execute(ctx, "echo")
+		if result.Output != "\n" {
+			t.Errorf("output = %q, want %q", result.Output, "\n")
+		}
+	})
+
+	t.Run("不存在的环境变量应展开为空", func(t *testing.T) {
+		result := s.Execute(ctx, "echo hello $UNKNOWN_VAR")
+		if result.Output != "hello\n" {
+			t.Errorf("output = %q, want %q", result.Output, "hello\n")
+		}
+	})
+
+	t.Run("转义的 $ 应保持原样", func(t *testing.T) {
+		result := s.Execute(ctx, "echo $")
+		if result.Output != "$\n" {
+			t.Errorf("output = %q, want %q", result.Output, "$\n")
+		}
+	})
+}
+
 // TestShellWrite 验证用户创建和写入文件的场景。
 // 用户故事：用户想要创建新文件并写入内容，或者更新已有文件的内容。
 func TestShellWrite(t *testing.T) {
