@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"sort"
 	"strings"
 )
 
@@ -29,6 +30,15 @@ func (e *ShellEnv) Set(key, value string) {
 	e.data[key] = value
 }
 
+// All returns a copy of all environment variables.
+func (e *ShellEnv) All() map[string]string {
+	cp := make(map[string]string, len(e.data))
+	for k, v := range e.data {
+		cp[k] = v
+	}
+	return cp
+}
+
 // Shell provides a command-line interface to VOS operations.
 // It parses command strings and dispatches them: shell builtins (cd, pwd, echo)
 // run in-process; all other commands are resolved via PATH and executed
@@ -40,6 +50,7 @@ func (e *ShellEnv) Set(key, value string) {
 //	cd [path]   — change working directory
 //	pwd         — print working directory
 //	echo [args] — print arguments (supports $VAR and ${VAR} expansion)
+//	env         — print all environment variables
 //
 // Environment variables: $VAR and ${VAR} are expanded before parsing.
 // Undefined variables expand to empty string.
@@ -203,6 +214,9 @@ func (s *Shell) executeSingleStream(ctx context.Context, cmdLine string, stdin i
 	case "echo":
 		result := s.cmdEcho(cmdArgs)
 		return io.NopCloser(strings.NewReader(result.Output)), nil
+	case "env":
+		result := s.cmdEnv()
+		return io.NopCloser(strings.NewReader(result.Output)), nil
 	}
 
 	path, err := s.resolveCommand(ctx, cmd)
@@ -253,6 +267,8 @@ func (s *Shell) executeSingle(ctx context.Context, cmdLine string, stdin io.Read
 		return &ExecResult{Output: s.Env.Get("PWD") + "\n"}
 	case "echo":
 		return s.cmdEcho(cmdArgs)
+	case "env":
+		return s.cmdEnv()
 	}
 
 	path, err := s.resolveCommand(ctx, cmd)
@@ -337,6 +353,24 @@ func (s *Shell) cmdCd(args []string) *ExecResult {
 // cmdEcho prints its arguments separated by spaces, with a trailing newline.
 func (s *Shell) cmdEcho(args []string) *ExecResult {
 	return &ExecResult{Output: strings.Join(args, " ") + "\n"}
+}
+
+// cmdEnv prints all environment variables in KEY=VALUE format, sorted by key.
+func (s *Shell) cmdEnv() *ExecResult {
+	all := s.Env.All()
+	keys := make([]string, 0, len(all))
+	for k := range all {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var buf strings.Builder
+	for _, k := range keys {
+		buf.WriteString(k)
+		buf.WriteByte('=')
+		buf.WriteString(all[k])
+		buf.WriteByte('\n')
+	}
+	return &ExecResult{Output: buf.String()}
 }
 
 // expandEnvVars replaces $VAR and ${VAR} with their values from ShellEnv.
