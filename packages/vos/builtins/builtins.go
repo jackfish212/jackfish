@@ -56,6 +56,14 @@ func RegisterBuiltins(v *vos.VirtualOS, mountPath string) error {
 		Description: "Search for files in a directory hierarchy",
 		Usage:       "find [path] [-name PATTERN] [-type f|d] [-maxdepth N]",
 	})
+	fs.RegisterExecFunc("head", builtinHead(v), mounts.FuncMeta{
+		Description: "Output the first part of files",
+		Usage:       "head [-n LINES | -c BYTES] [FILE]...",
+	})
+	fs.RegisterExecFunc("tail", builtinTail(v), mounts.FuncMeta{
+		Description: "Output the last part of files",
+		Usage:       "tail [-n LINES | -c BYTES] [FILE]...",
+	})
 
 	return v.Mount(mountPath, fs)
 }
