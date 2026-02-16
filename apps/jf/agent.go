@@ -66,23 +66,18 @@ func (a *Agent) Reset() {
 
 // Process 处理用户消息并写入输出通道
 func (a *Agent) Process(ctx context.Context, userMessage string, outputChan chan<- string) error {
-	// 添加用户消息到历史
+	// 无状态模式：只使用 system prompt + 当前用户消息，不保留历史
 	a.msgMu.Lock()
-	a.messages = append(a.messages, llm.Message{
-		Role:    llm.RoleUser,
-		Content: userMessage,
-	})
+	messages := []llm.Message{
+		{Role: llm.RoleSystem, Content: a.SystemPrompt},
+		{Role: llm.RoleUser, Content: userMessage},
+	}
 	a.msgMu.Unlock()
 
 	maxRounds := a.MaxTurns
 
 	for round := 1; round <= maxRounds; round++ {
 		// 发送请求到 LLM
-		a.msgMu.Lock()
-		messages := make([]llm.Message, len(a.messages))
-		copy(messages, a.messages)
-		a.msgMu.Unlock()
-
 		req := llm.NewChatRequest(a.Model, messages).WithTools(a.tools)
 
 		// 使用非流式输出
@@ -96,11 +91,6 @@ func (a *Agent) Process(ctx context.Context, userMessage string, outputChan chan
 		if resp.Message.Content != "" {
 			outputChan <- resp.Message.Content
 		}
-
-		// 保存响应
-		a.msgMu.Lock()
-		a.messages = append(a.messages, resp.Message)
-		a.msgMu.Unlock()
 
 		// 检查是否有工具调用
 		if len(resp.Message.ToolCalls) == 0 {
@@ -127,14 +117,12 @@ func (a *Agent) Process(ctx context.Context, userMessage string, outputChan chan
 			result := a.executeShellCommand(ctx, commandArg)
 			toolResults.WriteString(fmt.Sprintf("   结果:\n%s\n", indentText(result, "   ")))
 
-			// 将工具执行结果添加到消息历史
-			a.msgMu.Lock()
-			a.messages = append(a.messages, llm.Message{
+			// 无状态模式：将工具结果直接追加到当前消息列表
+			messages = append(messages, llm.Message{
 				Role:    llm.RoleTool,
 				ToolID:  tc.ID,
 				Content: result,
 			})
-			a.msgMu.Unlock()
 		}
 
 		// 批量发送工具调用结果

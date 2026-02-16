@@ -14,16 +14,16 @@ import (
 
 // StreamBuffer 管理流式输出，带缓冲和定时刷新
 type StreamBuffer struct {
-	mu              sync.Mutex
-	buffer          string
-	client          *channels.FeishuClient
-	msg             *channels.InboundMessage
-	ctx             context.Context
-	flushInterval   time.Duration
-	lastWriteTime   time.Time
-	done            chan struct{}
-	sentExecuting   bool
-	hasUnflushed    bool
+	mu            sync.Mutex
+	buffer        string
+	client        *channels.FeishuClient
+	msg           *channels.InboundMessage
+	ctx           context.Context
+	flushInterval time.Duration
+	lastWriteTime time.Time
+	done          chan struct{}
+	sentExecuting bool
+	hasUnflushed  bool
 }
 
 // NewStreamBuffer 创建新的流缓冲区
@@ -125,9 +125,9 @@ func (sb *StreamBuffer) Close() {
 
 // MessageRouter 消息路由器
 type MessageRouter struct {
-	agentMgr    *AgentManager
-	shellCmds   *ShellCommands
-	client      *channels.FeishuClient
+	agentMgr  *AgentManager
+	shellCmds *ShellCommands
+	client    *channels.FeishuClient
 }
 
 // NewMessageRouter 创建消息路由器
@@ -159,11 +159,38 @@ func (mr *MessageRouter) handleShellCommand(msg *channels.InboundMessage) {
 
 	// 解析命令（去掉 ! 前缀）
 	command := strings.TrimSpace(msg.Content[1:])
+
+	// 处理 !debug 命令
+	if command == "debug" {
+		mr.sendDebugInfo(msg)
+		return
+	}
+
 	result := mr.shellCmds.ExecuteShellCommand(ctx, command)
 
 	// 发送回复
 	if err := mr.client.ReplyText(ctx, msg, result); err != nil {
 		log.Printf("[Router] Failed to reply: %v", err)
+	}
+}
+
+// sendDebugInfo 发送调试信息
+func (mr *MessageRouter) sendDebugInfo(msg *channels.InboundMessage) {
+	ctx := context.Background()
+
+	channelKey := "feishu:" + msg.ChatID
+	bindings := mr.agentMgr.ListChannelBindings()
+	agent, _ := mr.agentMgr.GetChannelAgent(channelKey)
+
+	debugInfo := buildDebugInfo(channelKey, bindings, agent, msg)
+
+	// 群聊时 at 发送者
+	if msg.ChatType == "group" {
+		debugInfo = channels.FormatMention(msg.SenderID, msg.SenderName) + " " + debugInfo
+	}
+
+	if err := mr.client.ReplyText(ctx, msg, debugInfo); err != nil {
+		log.Printf("[Router] Failed to send debug info: %v", err)
 	}
 }
 
@@ -201,12 +228,6 @@ func (mr *MessageRouter) handleAgentMessage(msg *channels.InboundMessage) {
 			})
 		}
 		bindings = mr.agentMgr.ListChannelBindings()
-	}
-
-	// 先发送调试信息
-	debugInfo := buildDebugInfo(channelKey, bindings, agent)
-	if err := mr.client.ReplyText(ctx, msg, debugInfo); err != nil {
-		log.Printf("[Router] Failed to send debug info: %v", err)
 	}
 
 	if agent == nil {
@@ -260,11 +281,33 @@ func handleAgentMessage(ctx context.Context, client *channels.FeishuClient, msg 
 }
 
 // buildDebugInfo 构建调试信息
-func buildDebugInfo(currentChannel string, bindings map[string]config.ChannelAgentBinding, agent *Agent) string {
+func buildDebugInfo(currentChannel string, bindings map[string]config.ChannelAgentBinding, agent *Agent, msg *channels.InboundMessage) string {
 	var sb strings.Builder
 
+	// 发送者信息
+	sb.WriteString("--- 发送者信息 ---\n")
+	if msg != nil {
+		if msg.ChatType == "group" {
+			// 群聊中显示 @用户名 (ID: xxx)
+			if msg.SenderName != "" {
+				sb.WriteString(fmt.Sprintf("发送者: @%s (ID: %s)\n", msg.SenderName, msg.SenderID))
+			} else {
+				sb.WriteString(fmt.Sprintf("发送者: @%s\n", msg.SenderID))
+			}
+		} else {
+			// 私聊中显示 用户名 (ID: xxx)
+			if msg.SenderName != "" {
+				sb.WriteString(fmt.Sprintf("发送者: %s (ID: %s)\n", msg.SenderName, msg.SenderID))
+			} else {
+				sb.WriteString(fmt.Sprintf("发送者: %s\n", msg.SenderID))
+			}
+		}
+	} else {
+		sb.WriteString("发送者: (未知)\n")
+	}
+
 	// 当前消息的路由信息
-	sb.WriteString("--- 当前消息路由信息 ---\n")
+	sb.WriteString("\n--- 当前消息路由信息 ---\n")
 	sb.WriteString(fmt.Sprintf("Channel ID: %s\n", currentChannel))
 
 	if agent != nil {
