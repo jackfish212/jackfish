@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	stdpath "path"
 	"sort"
 	"strings"
 )
@@ -27,6 +28,26 @@ func New() *VirtualOS {
 
 // Mount registers a Provider at the given path.
 func (v *VirtualOS) Mount(path string, p Provider) error {
+	path = CleanPath(path)
+
+	// Check if parent directory exists.
+	// If mount path is not root ("/"), we need to ensure the parent directory exists.
+	if path != "/" {
+		parent := stdpath.Dir(path)
+		parent = CleanPath(parent)
+
+		// Root "/" is always valid as a parent.
+		if parent != "/" {
+			// Check if parent can be resolved (either to a provider or as a virtual directory)
+			if _, _, err := v.mounts.Resolve(parent); err != nil {
+				// Parent doesn't resolve to a provider, check if it's a virtual directory
+				if children := v.mounts.ChildMounts(parent); len(children) == 0 {
+					return fmt.Errorf("%w: %s", ErrParentNotExist, parent)
+				}
+			}
+		}
+	}
+
 	return v.mounts.Mount(path, p)
 }
 

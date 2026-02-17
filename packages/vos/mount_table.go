@@ -86,9 +86,19 @@ func (t *MountTable) Mount(mountPath string, p Provider) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
+	// Check if the path itself is already mounted.
 	for _, r := range t.records {
 		if r.path == mountPath {
 			return fmt.Errorf("%w: %s", ErrAlreadyMounted, mountPath)
+		}
+	}
+
+	// Check if the new mount path is an ancestor of any existing mount.
+	// For example, if /foo/bar is mounted, cannot mount at /foo (would覆盖已挂载的子路径).
+	// This is similar to Linux where you cannot mount over an existing mount point.
+	for _, r := range t.records {
+		if strings.HasPrefix(r.path, mountPath+"/") {
+			return fmt.Errorf("%w: %s is ancestor of existing mount %s", ErrMountUnderMount, mountPath, r.path)
 		}
 	}
 

@@ -62,12 +62,14 @@ var (
 
 // Re-export error variables from the types subpackage for convenience.
 var (
-	ErrNotFound       = types.ErrNotFound
-	ErrNotExecutable  = types.ErrNotExecutable
-	ErrNotReadable    = types.ErrNotReadable
-	ErrNotWritable    = types.ErrNotWritable
-	ErrIsDir          = types.ErrIsDir
-	ErrNotDir         = types.ErrNotDir
-	ErrAlreadyMounted = types.ErrAlreadyMounted
-	ErrNotSupported   = types.ErrNotSupported
+	ErrNotFound         = types.ErrNotFound
+	ErrNotExecutable   = types.ErrNotExecutable
+	ErrNotReadable     = types.ErrNotReadable
+	ErrNotWritable     = types.ErrNotWritable
+	ErrIsDir           = types.ErrIsDir
+	ErrNotDir          = types.ErrNotDir
+	ErrAlreadyMounted  = types.ErrAlreadyMounted
+	ErrMountUnderMount = types.ErrMountUnderMount
+	ErrNotSupported    = types.ErrNotSupported
+	ErrParentNotExist  = types.ErrParentNotExist
 )

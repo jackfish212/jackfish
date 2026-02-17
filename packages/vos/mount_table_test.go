@@ -140,10 +140,13 @@ func TestMountTableLongestPrefixMatch(t *testing.T) {
 	p2 := &mockProvider{name: "long"}
 	p3 := &mockProvider{name: "longest"}
 
-	// 用户在不同层级挂载了三个文件系统
-	mt.Mount("/a/b", p1)
-	mt.Mount("/a", p2)
-	mt.Mount("/a/b/c", p3)
+	// 用户在不同层级挂载了三个文件系统（必须先挂载父路径，再挂载子路径）
+	mt.Mount("/a", p2)     // 挂载父路径
+	mt.Mount("/a/b", p1)   // 挂载子路径
+	mt.Mount("/a/b/c", p3) // 挂载更深层的子路径
+
+	// 先解析一个不相关的路径以确保挂载表已完成初始化
+	mt.Resolve("/")
 
 	// 用户访问最深层路径，应该匹配到最长前缀的挂载点
 	provider, inner, _ := mt.Resolve("/a/b/c/file.txt")
@@ -246,10 +249,10 @@ func TestMountTableChildMounts(t *testing.T) {
 func TestMountTableAll(t *testing.T) {
 	mt := NewMountTable()
 
-	// 用户挂载了多个文件系统
+	// 用户挂载了多个文件系统（必须先挂载父路径，再挂载子路径）
 	mt.Mount("/a", &mockProvider{})
-	mt.Mount("/b/c", &mockProvider{})
-	mt.Mount("/b", &mockProvider{})
+	mt.Mount("/b", &mockProvider{})   // 先挂载父路径
+	mt.Mount("/b/c", &mockProvider{}) // 再挂载子路径
 
 	// 用户获取所有挂载点列表
 	paths := mt.All()
@@ -284,5 +287,43 @@ func TestMountTableConcurrentOperations(t *testing.T) {
 	paths := mt.All()
 	if len(paths) != 10 {
 		t.Errorf("got %d mounts, want 10", len(paths))
+	}
+}
+
+// TestMountTableMountUnderMount 验证不能挂载到已挂载子路径的父目录的场景。
+// 用户故事：用户已经在一个子路径上挂载了文件系统，尝试在其父路径上挂载时系统应该拒绝。
+func TestMountTableMountUnderMount(t *testing.T) {
+	mt := NewMountTable()
+	p1 := &mockProvider{name: "parent"}
+	p2 := &mockProvider{name: "child"}
+
+	// 用户先在子路径 /foo/bar 上挂载
+	err := mt.Mount("/foo/bar", p2)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	// 用户尝试在父路径 /foo 上挂载（/foo 是已挂载子路径的祖先），应该被拒绝
+	err = mt.Mount("/foo", p1)
+	if err == nil || !strings.Contains(err.Error(), ErrMountUnderMount.Error()) {
+		t.Errorf("got error %v, want %v", err, ErrMountUnderMount)
+	}
+
+	// 用户可以在已挂载路径的子目录上挂载
+	err = mt.Mount("/foo/bar/baz", p1)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	// 用户可以在不同路径上挂载
+	err = mt.Mount("/other", p1)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	// 用户不能在已挂载路径上重复挂载
+	err = mt.Mount("/other", p2)
+	if err == nil || !strings.Contains(err.Error(), ErrAlreadyMounted.Error()) {
+		t.Errorf("got error %v, want %v", err, ErrAlreadyMounted)
 	}
 }

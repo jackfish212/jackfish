@@ -357,6 +357,8 @@ func TestVirtualOSPathRewriting(t *testing.T) {
 	v := New()
 
 	p := &mockProvider{name: "test"}
+	// 先挂载父目录 /mnt，再挂载子目录 /mnt/path
+	v.Mount("/mnt", &mockProvider{name: "mnt"})
 	v.Mount("/mnt/path", p)
 
 	// Stat should rewrite the path to be absolute
