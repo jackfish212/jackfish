@@ -297,17 +297,23 @@ func NewSQLiteFS(path string) (*SQLiteFS, error)
 func (s *SQLiteFS) Close() error
 ```
 
-### FuncFS
+### FuncFS / MemFS
 
 ```go
 // 创建
-func NewFuncFS() *FuncFS
+func NewFuncFS() *FuncFS  // MemFS 别名
+func NewMemFS(perm types.Perm) *MemFS
 
-// 注册函数
-func (f *FuncFS) RegisterFunc(name string, fn FuncHandler, meta FuncMeta)
+// 添加文件
+func (fs *MemFS) AddFile(path string, content []byte, perm types.Perm)
+func (fs *MemFS) AddDir(path string)
 
-// 注册帮助文本
-func (f *FuncFS) RegisterHelp(name string, help string)
+// 添加函数（可指定路径）
+func (fs *MemFS) AddFunc(path string, fn Func, meta FuncMeta)
+func (fs *MemFS) AddExecFunc(path string, fn ExecFunc, meta FuncMeta)
+
+// 移除函数
+func (fs *MemFS) RemoveFunc(path string) bool
 ```
 
 ### FuncMeta

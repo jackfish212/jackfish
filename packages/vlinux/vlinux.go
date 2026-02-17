@@ -30,10 +30,9 @@ func MountRootFS(v *vos.VirtualOS) (*mounts.MemFS, error) {
 		"sbin",
 		"usr",
 		"usr/bin",
-		"usr/sbin",
-		"usr/local/bin",
+		// "usr/sbin",
+		// "usr/local/bin",
 		"etc",
-		"etc/cron.d",
 		"home",
 		"root",
 		"tmp",
@@ -41,8 +40,6 @@ func MountRootFS(v *vos.VirtualOS) (*mounts.MemFS, error) {
 		"var",
 		"var/log",
 		"var/tmp",
-		"var/spool",
-		"var/spool/cron",
 		"dev",
 		"sys",
 		"proc",
@@ -54,14 +51,9 @@ func MountRootFS(v *vos.VirtualOS) (*mounts.MemFS, error) {
 
 	// Create /etc/profile with default PATH
 	profileContent := "export PATH=" + defaultPath + "\n"
-	memRoot.AddFile("etc/profile", []byte(profileContent), vos.PermRO)
+	memRoot.AddFile("/etc/profile", []byte(profileContent), vos.PermRO)
 
 	return memRoot, nil
-}
-
-// RegisterBuiltins registers standard Linux commands as builtins at /bin.
-func RegisterBuiltins(v *vos.VirtualOS) error {
-	return builtins.RegisterBuiltins(v, "/usr/bin")
 }
 
 // Configure configures a VirtualOS with standard Linux filesystem structure
@@ -83,7 +75,7 @@ func Configure(v *vos.VirtualOS) (*mounts.MemFS, error) {
 	}
 	slog.Info("vlinux: /proc mounted successfully")
 
-	if err := RegisterBuiltins(v); err != nil {
+	if err := builtins.RegisterBuiltinsOnFS(v, rootFS); err != nil {
 		slog.Error("vlinux: failed to register builtins", "error", err)
 		return nil, err
 	}

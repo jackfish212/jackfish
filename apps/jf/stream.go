@@ -5,16 +5,19 @@ import (
 	"log/slog"
 	"sync"
 	"time"
-
-	"github.com/jackfish212/jackfish/channels"
 )
 
-// StreamBuffer 管理流式输出，带缓冲和定时刷新
+// SendFunc 发送函数签名，由调用方注入具体的发送实现。
+// 这使 StreamBuffer 不依赖任何具体的 IM 客户端。
+type SendFunc func(ctx context.Context, content string) error
+
+// StreamBuffer 管理流式输出，带缓冲和定时刷新。
+// 通过 SendFunc 解耦底层发送实现，可以直接调用 FeishuClient、
+// 也可以通过 MessageBus 发送。
 type StreamBuffer struct {
 	mu            sync.Mutex
 	buffer        string
-	client        *channels.FeishuClient
-	msg           *channels.InboundMessage
+	sendFn        SendFunc
 	ctx           context.Context
 	flushInterval time.Duration
 	lastWriteTime time.Time
@@ -24,10 +27,9 @@ type StreamBuffer struct {
 }
 
 // NewStreamBuffer 创建新的流缓冲区
-func NewStreamBuffer(ctx context.Context, client *channels.FeishuClient, msg *channels.InboundMessage) *StreamBuffer {
+func NewStreamBuffer(ctx context.Context, sendFn SendFunc) *StreamBuffer {
 	sb := &StreamBuffer{
-		client:        client,
-		msg:           msg,
+		sendFn:        sendFn,
 		ctx:           ctx,
 		flushInterval: 5 * time.Second,
 		done:          make(chan struct{}),
@@ -79,10 +81,10 @@ func (sb *StreamBuffer) tickFlush() {
 		sb.sentExecuting = false
 		sb.mu.Unlock()
 
-		if err := sb.client.ReplyText(sb.ctx, sb.msg, content); err != nil {
+		if err := sb.sendFn(sb.ctx, content); err != nil {
 			slog.Error("Failed to send buffered message", "error", err)
 		} else {
-			slog.Info("Sent buffered message", "to", sb.msg.GetReceiveID(), "content", truncateString(content, 50))
+			slog.Info("Sent buffered message", "content", truncateString(content, 50))
 		}
 		return
 	}
@@ -91,10 +93,10 @@ func (sb *StreamBuffer) tickFlush() {
 		sb.sentExecuting = true
 		sb.mu.Unlock()
 
-		if err := sb.client.ReplyText(sb.ctx, sb.msg, "执行中..."); err != nil {
+		if err := sb.sendFn(sb.ctx, "执行中..."); err != nil {
 			slog.Error("Failed to send 'executing' message", "error", err)
 		} else {
-			slog.Info("Sent executing message", "to", sb.msg.GetReceiveID())
+			slog.Info("Sent executing message")
 		}
 		return
 	}
@@ -112,10 +114,10 @@ func (sb *StreamBuffer) Close() {
 	sb.mu.Unlock()
 
 	if content != "" {
-		if err := sb.client.ReplyText(sb.ctx, sb.msg, content); err != nil {
+		if err := sb.sendFn(sb.ctx, content); err != nil {
 			slog.Error("Failed to send final buffered message", "error", err)
 		} else {
-			slog.Info("Sent final buffered message", "to", sb.msg.GetReceiveID(), "content", truncateString(content, 50))
+			slog.Info("Sent final buffered message", "content", truncateString(content, 50))
 		}
 	}
 }

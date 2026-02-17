@@ -28,7 +28,7 @@ func TestFuncFS_RegisterAndExecuteFunction(t *testing.T) {
 		return "Hello, " + name + "!\n", nil
 	}
 
-	fs.RegisterFunc("greet", greetFn, FuncMeta{
+	fs.AddFunc("greet", greetFn, FuncMeta{
 		Description: "Greet someone",
 	})
 
@@ -99,7 +99,7 @@ func TestFuncFS_ReadBinaryForHelp(t *testing.T) {
 	fs := NewFuncFS()
 
 	// 用户注册一个带有元数据的函数
-	fs.RegisterFunc("calculate", func(ctx context.Context, args []string, stdin string) (string, error) {
+	fs.AddFunc("calculate", func(ctx context.Context, args []string, stdin string) (string, error) {
 		return "42\n", nil
 	}, FuncMeta{
 		Description: "Calculate the answer to life",
@@ -138,13 +138,13 @@ func TestFuncFS_RegisterMultipleFunctionsViaVOS(t *testing.T) {
 	fs := NewFuncFS()
 
 	// 用户注册多个函数
-	fs.RegisterFunc("echo", func(ctx context.Context, args []string, stdin string) (string, error) {
+	fs.AddFunc("echo", func(ctx context.Context, args []string, stdin string) (string, error) {
 		return strings.Join(args, " ") + "\n", nil
 	}, FuncMeta{
 		Description: "Echo arguments back",
 	})
 
-	fs.RegisterFunc("reverse", func(ctx context.Context, args []string, stdin string) (string, error) {
+	fs.AddFunc("reverse", func(ctx context.Context, args []string, stdin string) (string, error) {
 		input := strings.Join(args, " ")
 		runes := []rune(input)
 		for i, j := 0, len(runes)-1; i < j; i, j = i+1, j-1 {
@@ -183,7 +183,7 @@ func TestFuncFS_FunctionReadsStdin(t *testing.T) {
 	fs := NewFuncFS()
 
 	// 用户注册一个处理 stdin 的函数
-	fs.RegisterFunc("count", func(ctx context.Context, args []string, stdin string) (string, error) {
+	fs.AddFunc("count", func(ctx context.Context, args []string, stdin string) (string, error) {
 		if stdin == "" {
 			return "0\n", nil
 		}
@@ -221,7 +221,7 @@ func TestFuncFS_FunctionReturnsError(t *testing.T) {
 	fs := NewFuncFS()
 
 	// 用户注册一个可能失败的函数
-	fs.RegisterFunc("fail", func(ctx context.Context, args []string, stdin string) (string, error) {
+	fs.AddFunc("fail", func(ctx context.Context, args []string, stdin string) (string, error) {
 		return "", ErrFuncFailed("something went wrong")
 	}, FuncMeta{
 		Description: "A function that fails",
@@ -287,14 +287,14 @@ func TestFuncFS_OverrideRegisteredFunction(t *testing.T) {
 	fs := NewFuncFS()
 
 	// 用户注册初始函数
-	fs.RegisterFunc("test", func(ctx context.Context, args []string, stdin string) (string, error) {
+	fs.AddFunc("test", func(ctx context.Context, args []string, stdin string) (string, error) {
 		return "v1\n", nil
 	}, FuncMeta{
 		Description: "Version 1",
 	})
 
 	// 用户覆盖新函数
-	fs.RegisterFunc("test", func(ctx context.Context, args []string, stdin string) (string, error) {
+	fs.AddFunc("test", func(ctx context.Context, args []string, stdin string) (string, error) {
 		return "v2\n", nil
 	}, FuncMeta{
 		Description: "Version 2",
@@ -324,15 +324,15 @@ func TestFuncFS_OverrideRegisteredFunction(t *testing.T) {
 	}
 }
 
-// TestFuncFS_UnregisterFunc 验证用户希望注销已注册的函数。
+// TestFuncFS_RemoveFunc 验证用户希望移除已注册的函数。
 // 用户故事：用户不再需要某个函数，希望将其移除。
-func TestFuncFS_UnregisterFunc(t *testing.T) {
+func TestFuncFS_RemoveFunc(t *testing.T) {
 	ctx := context.Background()
 
 	fs := NewFuncFS()
 
 	// 用户注册一个函数
-	fs.RegisterFunc("temp", func(ctx context.Context, args []string, stdin string) (string, error) {
+	fs.AddFunc("temp", func(ctx context.Context, args []string, stdin string) (string, error) {
 		return "temp\n", nil
 	}, FuncMeta{
 		Description: "Temporary function",
@@ -344,22 +344,22 @@ func TestFuncFS_UnregisterFunc(t *testing.T) {
 		t.Fatalf("查询函数失败: %v", err)
 	}
 
-	// 用户注销函数
-	removed := fs.UnregisterFunc("temp")
+	// 用户移除函数
+	removed := fs.RemoveFunc("temp")
 	if !removed {
-		t.Error("注销函数应该返回 true")
+		t.Error("移除函数应该返回 true")
 	}
 
 	// 验证函数已不存在
 	_, err = fs.Stat(ctx, "temp")
 	if err == nil {
-		t.Error("注销后函数应该不存在")
+		t.Error("移除后函数应该不存在")
 	}
 
-	// 再次注销应该返回 false
-	removed = fs.UnregisterFunc("temp")
+	// 再次移除应该返回 false
+	removed = fs.RemoveFunc("temp")
 	if removed {
-		t.Error("注销不存在的函数应该返回 false")
+		t.Error("移除不存在的函数应该返回 false")
 	}
 }
 

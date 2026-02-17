@@ -2,23 +2,35 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"log/slog"
+	"strings"
 
+	"github.com/jackfish212/jackfish/bus"
 	"github.com/jackfish212/jackfish/cron"
 	vos "github.com/jackfish212/jackfish/vos"
 	"github.com/jackfish212/jackfish/vos/mounts"
 )
 
-// initCron 初始化 Cron 引擎并挂载到 VOS
-// 挂载路径遵循 Linux cron 标准：
-//   - /etc/cron.d/           drop-in crontab 文件
-//   - /var/spool/cron/       per-agent crontab
-//   - /var/log/cron          执行日志（只读）
-//   - /bin/crontab           管理命令（注册到 rootFS 的 bin/crontab）
-func initCron(v *vos.VirtualOS, rootFS *mounts.MemFS) (*cron.Engine, error) {
+// cron 约定路径（遵循 Linux cron 标准）
+const (
+	cronDropInDir = "/etc/cron.d"
+	cronSpoolDir  = "/var/spool/cron"
+)
+
+// initCron 初始化 Cron 引擎。
+//
+// 与传统 Linux cron 类似：
+//   - 从 /etc/cron.d/ 和 /var/spool/cron/ 加载已有的 crontab 文件
+//   - 注册 /bin/crontab 和 /bin/cronlog 命令
+//
+// cron 包本身不依赖 VOS，所有文件系统交互由本函数（应用层）完成。
+func initCron(v *vos.VirtualOS, msgBus *bus.MessageBus, rootFS *mounts.MemFS) (*cron.Engine, error) {
 	slog.Info("初始化 Cron 引擎...")
 
 	// 创建 Engine，executor 通过 VOS Shell 执行命令
+	// 若 Job 设置了 ChannelKey，执行结果会通过 MessageBus 推送到对应聊天
 	engine := cron.NewEngine(func(ctx context.Context, job cron.Job) error {
 		user := job.User
 		if user == "" {
@@ -27,45 +39,96 @@ func initCron(v *vos.VirtualOS, rootFS *mounts.MemFS) (*cron.Engine, error) {
 		shell := v.Shell(user)
 		result := shell.Execute(ctx, job.Command)
 		if result.Code != 0 {
+			if job.ChannelKey != "" {
+				msgBus.PublishOutbound(bus.OutboundMessage{
+					ChannelKey: job.ChannelKey,
+					Content:    fmt.Sprintf("[cron] %s\n错误 (exit %d): %s", job.Command, result.Code, result.Output),
+				})
+				slog.Info("cron job error sent to channel", "job", job.ID, "channel_key", job.ChannelKey)
+			}
 			return &cron.ExecError{
 				Code:   result.Code,
 				Output: result.Output,
 			}
 		}
+
+		if job.ChannelKey != "" && result.Output != "" {
+			msgBus.PublishOutbound(bus.OutboundMessage{
+				ChannelKey: job.ChannelKey,
+				Content:    result.Output,
+			})
+			slog.Info("cron job output sent to channel", "job", job.ID, "channel_key", job.ChannelKey)
+		}
+
 		slog.Debug("cron job output", "job", job.ID, "output", result.Output)
 		return nil
 	})
 
-	// 挂载 /etc/cron.d — drop-in crontab 文件目录
-	cronDropIn := cron.NewCronFS(engine, "cron.d")
-	if err := v.Mount("/etc/cron.d", cronDropIn); err != nil {
-		return nil, err
-	}
-	slog.Debug("mounted /etc/cron.d")
+	// 从 VOS 约定路径加载已有 crontab 文件
+	ctx := context.Background()
+	loadCrontabDir(ctx, v, engine, cronDropInDir, "cron.d")
+	loadCrontabDir(ctx, v, engine, cronSpoolDir, "spool")
 
-	// 挂载 /var/spool/cron — per-agent crontab 目录
-	cronSpool := cron.NewCronFS(engine, "spool")
-	if err := v.Mount("/var/spool/cron", cronSpool); err != nil {
-		return nil, err
-	}
-	slog.Debug("mounted /var/spool/cron")
-
-	// 挂载 /var/log/cron — 执行日志（只读）
-	cronLog := cron.NewCronLogProvider(engine)
-	if err := v.Mount("/var/log/cron", cronLog); err != nil {
-		return nil, err
-	}
-	slog.Debug("mounted /var/log/cron")
-
-	// 注册 /bin/crontab 命令到 rootFS
-	// rootFS 挂载在 /，所以 bin/crontab 对应 VOS 路径 /bin/crontab
-	// PATH 已包含 /bin（在 initVOS 中设置）
-	rootFS.RegisterFunc("bin/crontab", cron.CrontabCmd(engine), mounts.FuncMeta{
+	// 注册 /bin/crontab 命令
+	rootFS.AddFunc("bin/crontab", makeCrontabCmd(engine), mounts.FuncMeta{
 		Description: "管理定时任务",
 		Usage:       "crontab [--list|--append LINE|--remove|--run N|--all] [--user NAME]",
 	})
 	slog.Debug("registered /bin/crontab command")
 
+	// 注册 /bin/cronlog 命令
+	rootFS.AddFunc("bin/cronlog", makeCronlogCmd(engine), mounts.FuncMeta{
+		Description: "查看定时任务执行日志",
+		Usage:       "cronlog [N]",
+	})
+	slog.Debug("registered /bin/cronlog command")
+
 	slog.Info("Cron 引擎初始化完成")
 	return engine, nil
+}
+
+// loadCrontabDir 扫描 VOS 目录，将每个文件作为 crontab source 加载到 engine。
+// vosDir: VOS 路径，如 "/etc/cron.d"
+// prefix: engine source 前缀，如 "cron.d"
+func loadCrontabDir(ctx context.Context, v *vos.VirtualOS, engine *cron.Engine, vosDir, prefix string) {
+	entries, err := v.List(ctx, vosDir, vos.ListOpts{})
+	if err != nil {
+		slog.Debug("cron: directory not found or empty, skipping", "path", vosDir, "error", err)
+		return
+	}
+
+	loaded := 0
+	for _, e := range entries {
+		if e.IsDir {
+			continue
+		}
+		content := readVOSFile(ctx, v, vosDir+"/"+e.Name)
+		if content == "" {
+			continue
+		}
+		source := prefix + "/" + e.Name
+		if err := engine.LoadSource(source, content); err != nil {
+			slog.Warn("cron: failed to load source", "source", source, "error", err)
+			continue
+		}
+		loaded++
+	}
+
+	if loaded > 0 {
+		slog.Info("cron: loaded crontab files", "path", vosDir, "count", loaded)
+	}
+}
+
+// readVOSFile 从 VOS 读取文件内容，出错返回空字符串。
+func readVOSFile(ctx context.Context, v *vos.VirtualOS, path string) string {
+	f, err := v.Open(ctx, path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	data, err := io.ReadAll(f)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(data))
 }

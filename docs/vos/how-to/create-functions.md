@@ -18,7 +18,7 @@ func main() {
     funcfs := mounts.NewFuncFS()
 
     // 注册简单函数
-    funcfs.RegisterFunc("hello", func(ctx context.Context, args []string, stdin string) (string, error) {
+    funcfs.AddFunc("hello", func(ctx context.Context, args []string, stdin string) (string, error) {
         return "Hello, World!", nil
     }, mounts.FuncMeta{
         Description: "简单的问候",
@@ -50,7 +50,7 @@ func(context.Context, []string, string) (string, error)
 
 ```go
 // 注册带参数的函数
-funcfs.RegisterFunc("greet", func(ctx context.Context, args []string, stdin string) (string, error) {
+funcfs.AddFunc("greet", func(ctx context.Context, args []string, stdin string) (string, error) {
     // 无参数时使用默认值
     name := "Stranger"
     if len(args) > 0 {
@@ -71,7 +71,7 @@ shell.Execute(ctx, "/bin/greet Alice")
 
 ```go
 // 支持从 stdin 读取
-funcfs.RegisterFunc("uppercase", func(ctx context.Context, args []string, stdin string) (string, error) {
+funcfs.AddFunc("uppercase", func(ctx context.Context, args []string, stdin string) (string, error) {
     return strings.ToUpper(stdin), nil
 }, mounts.FuncMeta{
     Description: "将输入转换为大写",
@@ -88,7 +88,7 @@ result := shell.Execute(ctx, "echo hello | /bin/uppercase")
 ### 命名参数
 
 ```go
-funcfs.RegisterFunc("fetch", func(ctx context.Context, args []string, stdin string) (string, error) {
+funcfs.AddFunc("fetch", func(ctx context.Context, args []string, stdin string) (string, error) {
     url := ""
     format := "text"
     verbose := false
@@ -124,7 +124,7 @@ result := shell.Execute(ctx, "/bin/fetch --json https://example.com")
 ### 完整示例：天气查询
 
 ```go
-funcfs.RegisterFunc("weather", func(ctx context.Context, args []string, stdin string) (string, error) {
+funcfs.AddFunc("weather", func(ctx context.Context, args []string, stdin string) (string, error) {
     city := "Beijing"
     format := "text"
 
@@ -163,7 +163,7 @@ funcfs.RegisterFunc("weather", func(ctx context.Context, args []string, stdin st
 ## 错误处理
 
 ```go
-funcfs.RegisterFunc("div", func(ctx context.Context, args []string, stdin string) (string, error) {
+funcfs.AddFunc("div", func(ctx context.Context, args []string, stdin string) (string, error) {
     if len(args) < 2 {
         return "", fmt.Errorf("Usage: div <a> <b>")
     }
@@ -207,7 +207,7 @@ externalFunc := func(ctx context.Context, args []string, stdin string) (string, 
 }
 
 funcfs := mounts.NewFuncFS()
-funcfs.RegisterFunc("mounts", externalFunc, mounts.FuncMeta{
+funcfs.AddFunc("mounts", externalFunc, mounts.FuncMeta{
     Description: "列出所有挂载点",
 })
 
@@ -219,7 +219,7 @@ v.Mount("/sys", funcfs)
 ```go
 import "context"
 
-funcfs.RegisterFunc("slow", func(ctx context.Context, args []string, stdin string) (string, error) {
+funcfs.AddFunc("slow", func(ctx context.Context, args []string, stdin string) (string, error) {
     // 模拟耗时操作
     select {
     case <-time.After(2 * time.Second):
@@ -264,7 +264,7 @@ func main() {
     funcfs := mounts.NewFuncFS()
 
     // greet - 问候
-    funcfs.RegisterFunc("greet", func(ctx context.Context, args []string, stdin string) (string, error) {
+    funcfs.AddFunc("greet", func(ctx context.Context, args []string, stdin string) (string, error) {
         name := "World"
         if len(args) > 0 {
             name = strings.Join(args, " ")
@@ -276,7 +276,7 @@ func main() {
     })
 
     // echo - 回显
-    funcfs.RegisterFunc("echo", func(ctx context.Context, args []string, stdin string) (string, error) {
+    funcfs.AddFunc("echo", func(ctx context.Context, args []string, stdin string) (string, error) {
         if stdin != "" {
             return stdin + "\n", nil
         }
@@ -287,7 +287,7 @@ func main() {
     })
 
     // timestamp - 当前时间
-    funcfs.RegisterFunc("timestamp", func(ctx context.Context, args []string, stdin string) (string, error) {
+    funcfs.AddFunc("timestamp", func(ctx context.Context, args []string, stdin string) (string, error) {
         now := time.Now()
         format := "2006-01-02 15:04:05"
 
@@ -307,7 +307,7 @@ func main() {
     })
 
     // date - 日期
-    funcfs.RegisterFunc("date", func(ctx context.Context, args []string, stdin string) (string, error) {
+    funcfs.AddFunc("date", func(ctx context.Context, args []string, stdin string) (string, error) {
         return time.Now().Format("Mon Jan 2 15:04:05 CST 2006"), nil
     }, mounts.FuncMeta{
         Description: "显示当前日期和时间",

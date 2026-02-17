@@ -3,7 +3,10 @@ package main
 import (
 	"fmt"
 	"log/slog"
+	"os"
+	"path/filepath"
 
+	"github.com/jackfish212/jackfish/config"
 	"github.com/jackfish212/jackfish/vlinux"
 	vos "github.com/jackfish212/jackfish/vos"
 	"github.com/jackfish212/jackfish/vos/mounts"
@@ -59,6 +62,27 @@ JF 提供以下 Shell 命令：
 	slog.Debug("Mounting /tmp (memory filesystem)")
 	tmp := mounts.NewMemFS(vos.PermRW)
 	v.Mount("/tmp", tmp)
+
+	// 挂载 /etc 到本地文件系统
+	etcDir := filepath.Join(config.GetDataDir(), "etc")
+	slog.Debug("Ensuring /etc directory exists", "path", etcDir)
+	if err := os.MkdirAll(etcDir, 0755); err != nil {
+		slog.Error("Failed to create /etc directory", "path", etcDir, "error", err)
+		return nil, nil, fmt.Errorf("failed to create /etc directory: %w", err)
+	}
+	slog.Debug("Mounting /etc (local filesystem)", "source", etcDir)
+	etcFS := mounts.NewLocalFS(etcDir, vos.PermRW)
+	v.Mount("/etc", etcFS)
+
+	// 确保 profile 文件存在（因为 /etc 挂载覆盖了 rootFS 中的 profile）
+	profilePath := filepath.Join(etcDir, "profile")
+	if _, err := os.Stat(profilePath); os.IsNotExist(err) {
+		if err := os.WriteFile(profilePath, []byte("export PATH=/bin:/usr/bin:/sbin\n"), 0644); err != nil {
+			slog.Warn("Failed to create profile file", "error", err)
+		} else {
+			slog.Debug("Created /etc/profile in local filesystem")
+		}
+	}
 
 	slog.Info("[Phase 1/3] VOS 初始化完成")
 	return v, rootFS, nil

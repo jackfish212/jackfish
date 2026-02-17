@@ -437,7 +437,7 @@ features:
 	// 3. 挂载可执行函数目录（FuncFS）
 	funcFS := mounts.NewFuncFS()
 
-	funcFS.RegisterFunc("greet", func(_ context.Context, args []string, stdin string) (string, error) {
+	funcFS.AddFunc("greet", func(_ context.Context, args []string, stdin string) (string, error) {
 		name := "World"
 		if len(args) > 0 {
 			name = strings.Join(args, " ")
@@ -448,7 +448,7 @@ features:
 		Usage:       "greet [name]",
 	})
 
-	funcFS.RegisterFunc("echo", func(_ context.Context, args []string, stdin string) (string, error) {
+	funcFS.AddFunc("echo", func(_ context.Context, args []string, stdin string) (string, error) {
 		result := strings.Join(args, " ")
 		if stdin != "" {
 			result = stdin

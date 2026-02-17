@@ -153,7 +153,7 @@ v.Mount("/user", userData)
 funcfs := mounts.NewFuncFS()
 
 // 注册函数
-funcfs.RegisterFunc("greet", func(ctx context.Context, args []string, stdin string) (string, error) {
+funcfs.AddFunc("greet", func(ctx context.Context, args []string, stdin string) (string, error) {
     return "Hello!", nil
 }, mounts.FuncMeta{
     Description: "问候函数",
@@ -181,7 +181,7 @@ func(context.Context, []string, string) (string, error)
 funcfs := mounts.NewFuncFS()
 
 // 带参数的函数
-funcfs.RegisterFunc("add", func(ctx context.Context, args []string, stdin string) (string, error) {
+funcfs.AddFunc("add", func(ctx context.Context, args []string, stdin string) (string, error) {
     if len(args) < 2 {
         return "", fmt.Errorf("Usage: add <a> <b>")
     }
@@ -191,7 +191,7 @@ funcfs.RegisterFunc("add", func(ctx context.Context, args []string, stdin string
 }, mounts.FuncMeta{Usage: "add <a> <b>"})
 
 // 支持管道的函数
-funcfs.RegisterFunc("uppercase", func(ctx context.Context, args []string, stdin string) (string, error) {
+funcfs.AddFunc("uppercase", func(ctx context.Context, args []string, stdin string) (string, error) {
     input := stdin
     if len(args) > 0 {
         input = strings.Join(args, " ")

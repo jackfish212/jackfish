@@ -63,7 +63,7 @@ func setupVOS() *vos.VirtualOS {
     tools := mounts.NewFuncFS()
 
     // 注册自定义函数
-    tools.RegisterFunc("greet", func(_ context.Context, args []string, stdin string) (string, error) {
+    tools.AddFunc("greet", func(_ context.Context, args []string, stdin string) (string, error) {
         name := "World"
         if len(args) > 0 {
             name = strings.Join(args, " ")
@@ -74,7 +74,7 @@ func setupVOS() *vos.VirtualOS {
         Usage:       "greet [name]",
     })
 
-    tools.RegisterFunc("search", func(_ context.Context, args []string, stdin string) (string, error) {
+    tools.AddFunc("search", func(_ context.Context, args []string, stdin string) (string, error) {
         // 模拟搜索功能
         return "搜索结果: 找到 3 个匹配项", nil
     }, mounts.FuncMeta{

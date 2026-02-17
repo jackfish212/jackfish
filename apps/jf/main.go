@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jackfish212/jackfish/bus"
 	"github.com/jackfish212/jackfish/channels"
 	"github.com/jackfish212/jackfish/config"
 )
@@ -125,6 +126,13 @@ func main() {
 	}
 
 	// ============================================================================
+	// 创建 MessageBus（消息总线）
+	// ============================================================================
+	msgBus := bus.New()
+	defer msgBus.Close()
+	slog.Info("MessageBus 创建完成")
+
+	// ============================================================================
 	// Phase 1: VOS 初始化
 	// ============================================================================
 	v, rootFS, err := initVOS()
@@ -133,9 +141,9 @@ func main() {
 	}
 
 	// ============================================================================
-	// Phase 1.5: Cron 初始化
+	// Phase 1.5: Cron 初始化（传入 msgBus，Cron 可通过 bus 推送执行结果）
 	// ============================================================================
-	cronEngine, err := initCron(v, rootFS)
+	cronEngine, err := initCron(v, msgBus, rootFS)
 	if err != nil {
 		log.Fatalf("Failed to init Cron: %v", err)
 	}
@@ -162,8 +170,12 @@ func main() {
 	// 启动服务
 	// ============================================================================
 
+	// 全局 context，用于协调 graceful shutdown
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
 	// 启动 Cron 调度循环
-	cronEngine.Start(context.Background())
+	cronEngine.Start(ctx)
 	defer cronEngine.Stop()
 
 	// 获取默认用户目录（用于设置 Shell 工作目录）
@@ -178,30 +190,58 @@ func main() {
 	// 创建 Shell 命令封装
 	shellCmds := NewShellCommands(v, user, vosHomePath, agentMgr, providerMgr, cfg)
 
+	// 构建 channelKey → FeishuClient 的映射，供 outbound dispatcher 使用
+	clientMap := make(map[string]*channels.FeishuClient)
+
 	// 为每个飞书客户端设置消息处理器并启动监听
-	// 交互模式只使用第一个客户端
 	var interactiveClient *channels.FeishuClient
 	for i, client := range clients {
-		// 创建消息路由器
-		router := NewMessageRouter(agentMgr, shellCmds, client)
-
-		// 设置消息处理器
+		// FeishuClient 收到消息后发布到 bus inbound
 		client.SetMessageHandler(func(msg *channels.InboundMessage) {
-			router.HandleMessage(msg)
+			msgBus.PublishInbound(bus.InboundMessage{
+				Channel:    "feishu",
+				ChatID:     msg.ChatID,
+				ChatType:   msg.ChatType,
+				SenderID:   msg.SenderID,
+				SenderName: msg.SenderName,
+				Content:    msg.Content,
+				MessageID:  msg.MessageID,
+				ChannelKey: "feishu:" + msg.ChatID,
+				Metadata:   msg.Metadata,
+			})
 		})
 
 		if i == 0 {
 			interactiveClient = client
 		}
 
+		// 将 client 注册到 map（后续通过 ChannelKey 前缀查找）
+		clientMap["feishu"] = client
+
 		// 启动 WebSocket 监听（后台运行）
 		go func(c *channels.FeishuClient) {
-			ctx := context.Background()
 			if err := c.Start(ctx); err != nil {
 				slog.Warn("Failed to start Feishu client", "error", err)
 			}
 		}(client)
 	}
+
+	// 启动 inbound 消费循环：从 bus 取入站消息，交给 Router 处理
+	// 每个 Router 只处理属于自己 client 的消息
+	go func() {
+		// 目前只有一个 router（对应第一个 client）
+		router := NewMessageRouter(agentMgr, shellCmds, clients[0], msgBus)
+		for {
+			msg, ok := msgBus.ConsumeInbound(ctx)
+			if !ok {
+				return
+			}
+			router.HandleBusMessage(&msg)
+		}
+	}()
+
+	// 启动 outbound dispatcher：从 bus 取出站消息，通过对应 FeishuClient 发送
+	go runOutboundDispatcher(ctx, msgBus, clientMap)
 
 	// 如果是交互模式
 	if *interactive || os.Getenv("FEISHU_OPEN_ID") != "" {

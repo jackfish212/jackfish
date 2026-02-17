@@ -123,7 +123,7 @@ CREATE TABLE files (
 funcfs := mounts.NewFuncFS()
 
 // 注册函数
-funcfs.RegisterFunc("greet", func(ctx context.Context, args []string, stdin string) (string, error) {
+funcfs.AddFunc("greet", func(ctx context.Context, args []string, stdin string) (string, error) {
     name := "World"
     if len(args) > 0 {
         name = args[0]
@@ -135,7 +135,7 @@ funcfs.RegisterFunc("greet", func(ctx context.Context, args []string, stdin stri
 })
 
 // 注册带选项的函数
-funcfs.RegisterFunc("fetch", func(ctx context.Context, args []string, stdin string) (string, error) {
+funcfs.AddFunc("fetch", func(ctx context.Context, args []string, stdin string) (string, error) {
     // 支持 --flag 格式的参数
     return "fetched data", nil
 }, mounts.FuncMeta{
@@ -206,7 +206,7 @@ func setupFullVOS() *vos.VirtualOS {
 
     // 自定义工具
     tools := mounts.NewFuncFS()
-    tools.RegisterFunc("date", dateFunc, mounts.FuncMeta{})
+    tools.AddFunc("date", dateFunc, mounts.FuncMeta{})
     v.Mount("/tools", tools)
 
     // 持久化存储

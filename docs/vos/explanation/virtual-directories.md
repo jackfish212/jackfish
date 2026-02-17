@@ -181,20 +181,20 @@ func setupToolSystem(v *vos.VirtualOS) {
 
     // GitHub 工具
     github := mounts.NewFuncFS()
-    github.RegisterFunc("create-issue", createIssue, mounts.FuncMeta{...})
-    github.RegisterFunc("list-repos", listRepos, mounts.FuncMeta{...})
+    github.AddFunc("create-issue", createIssue, mounts.FuncMeta{...})
+    github.AddFunc("list-repos", listRepos, mounts.FuncMeta{...})
     v.Mount("/tools/github", github)
 
     // 数据库工具
     db := mounts.NewFuncFS()
-    db.RegisterFunc("query", queryDB, mounts.FuncMeta{...})
-    db.RegisterFunc("backup", backupDB, mounts.FuncMeta{...})
+    db.AddFunc("query", queryDB, mounts.FuncMeta{...})
+    db.AddFunc("backup", backupDB, mounts.FuncMeta{...})
     v.Mount("/tools/db", db)
 
     // 文件工具
     files := mounts.NewFuncFS()
-    files.RegisterFunc("upload", uploadFile, mounts.FuncMeta{...})
-    files.RegisterFunc("download", downloadFile, mounts.FuncMeta{...})
+    files.AddFunc("upload", uploadFile, mounts.FuncMeta{...})
+    files.AddFunc("download", downloadFile, mounts.FuncMeta{...})
     v.Mount("/tools/files", files)
 }
 

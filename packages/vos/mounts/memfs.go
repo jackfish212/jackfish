@@ -91,12 +91,12 @@ func (fs *MemFS) AddDir(path string) {
 	slog.Debug("memfs: added directory", "path", path)
 }
 
-// RegisterFunc registers a function as an executable binary.
-// If a function with the same name already exists, it will be overridden.
-func (fs *MemFS) RegisterFunc(name string, fn Func, meta FuncMeta) {
+// AddFunc registers a function as an executable binary at the given path.
+// If a function with the same path already exists, it will be overridden.
+func (fs *MemFS) AddFunc(path string, fn Func, meta FuncMeta) {
 	fs.mu.Lock()
 	defer fs.mu.Unlock()
-	fs.files[normPath(name)] = &memFile{
+	fs.files[normPath(path)] = &memFile{
 		perm:     types.PermRX,
 		modified: time.Now(),
 		meta: map[string]string{
@@ -106,16 +106,16 @@ func (fs *MemFS) RegisterFunc(name string, fn Func, meta FuncMeta) {
 		fn: fn,
 	}
 	if meta.Usage != "" {
-		fs.files[normPath(name)].meta["usage"] = meta.Usage
+		fs.files[normPath(path)].meta["usage"] = meta.Usage
 	}
 }
 
-// RegisterExecFunc registers a streaming function as an executable binary.
+// AddExecFunc registers a streaming function as an executable binary at the given path.
 // Use this for commands that need streaming stdin/stdout (e.g., read, write).
-func (fs *MemFS) RegisterExecFunc(name string, fn ExecFunc, meta FuncMeta) {
+func (fs *MemFS) AddExecFunc(path string, fn ExecFunc, meta FuncMeta) {
 	fs.mu.Lock()
 	defer fs.mu.Unlock()
-	fs.files[normPath(name)] = &memFile{
+	fs.files[normPath(path)] = &memFile{
 		perm:     types.PermRX,
 		modified: time.Now(),
 		meta: map[string]string{
@@ -124,18 +124,19 @@ func (fs *MemFS) RegisterExecFunc(name string, fn ExecFunc, meta FuncMeta) {
 		},
 		execFn: fn,
 	}
+	slog.Debug("memfs: added exec function", "path", path, "description", meta.Description, "usage", meta.Usage)
 	if meta.Usage != "" {
-		fs.files[normPath(name)].meta["usage"] = meta.Usage
+		fs.files[normPath(path)].meta["usage"] = meta.Usage
 	}
 }
 
-// UnregisterFunc removes a registered function.
+// RemoveFunc removes a registered function at the given path.
 // Returns true if the function was found and removed, false otherwise.
-func (fs *MemFS) UnregisterFunc(name string) bool {
+func (fs *MemFS) RemoveFunc(path string) bool {
 	fs.mu.Lock()
 	defer fs.mu.Unlock()
-	if _, ok := fs.files[normPath(name)]; ok {
-		delete(fs.files, normPath(name))
+	if _, ok := fs.files[normPath(path)]; ok {
+		delete(fs.files, normPath(path))
 		return true
 	}
 	return false
@@ -306,7 +307,7 @@ func (fs *MemFS) Write(_ context.Context, path string, r io.Reader) error {
 
 	// Don't overwrite if it's a function
 	if existing, ok := fs.files[normPath(path)]; ok && (existing.fn != nil || existing.execFn != nil) {
-		return fmt.Errorf("%w: %s (use UnregisterFunc first)", types.ErrNotWritable, path)
+		return fmt.Errorf("%w: %s (use RemoveFunc first)", types.ErrNotWritable, path)
 	}
 
 	p := normPath(path)

@@ -11,7 +11,7 @@ import "github.com/jackfish212/jackfish/vos/types"
 type FuncFS = MemFS
 
 // NewFuncFS creates a new function filesystem.
-// Deprecated: Use NewMemFS instead and call RegisterFunc/RegisterExecFunc to add functions.
+// Deprecated: Use NewMemFS instead and call AddFunc/AddExecFunc to add functions.
 func NewFuncFS() *FuncFS {
 	return NewMemFS(types.PermRW)
 }

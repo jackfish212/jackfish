@@ -212,7 +212,7 @@ handlers := map[string]CommandHandler{
 funcfs := mounts.NewFuncFS()
 for name, handler := range handlers {
     fn := handler
-    funcfs.RegisterFunc(name, func(ctx context.Context, args []string, stdin string) (string, error) {
+    funcfs.AddFunc(name, func(ctx context.Context, args []string, stdin string) (string, error) {
         return fn(ctx, args), nil
     }, mounts.FuncMeta{})
 }
@@ -291,7 +291,7 @@ func setupMounts(v *vos.VirtualOS) {
 
     // 工具
     tools := mounts.NewFuncFS()
-    tools.RegisterFunc("hello", func(ctx context.Context, args []string, s string) (string, error) {
+    tools.AddFunc("hello", func(ctx context.Context, args []string, s string) (string, error) {
         return "Hello, World!\n", nil
     }, mounts.FuncMeta{Description: "问候"})
     v.Mount("/tools", tools)

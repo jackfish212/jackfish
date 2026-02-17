@@ -1,4 +1,4 @@
-package cron
+package main
 
 import (
 	"context"
@@ -6,20 +6,21 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/jackfish212/jackfish/cron"
 	"github.com/jackfish212/jackfish/vos"
 )
 
-// CrontabCmd returns a function suitable for registering as /bin/crontab in VOS.
-// It implements the standard crontab command interface:
+// makeCrontabCmd 创建 crontab 命令，注册到 /bin/crontab。
+// 实现标准 crontab 命令接口：
 //
-//	crontab --list                  # list current user's crontab
-//	crontab --list --user <name>    # list specified user's crontab
-//	crontab --append "expr cmd"     # append a crontab line
-//	crontab --remove                # remove current user's crontab
-//	crontab --run N                 # manually execute job N (1-based)
-//	echo "..." | crontab           # replace crontab from stdin
-//	crontab --all                   # list all jobs from all sources
-func CrontabCmd(engine *Engine) func(ctx context.Context, args []string, stdin string) (string, error) {
+//	crontab --list                  # 列出当前用户的 crontab
+//	crontab --list --user <name>    # 列出指定用户的 crontab
+//	crontab --append "expr cmd"     # 追加一条 crontab 记录
+//	crontab --remove                # 删除当前用户的 crontab
+//	crontab --run N                 # 手动执行第 N 条任务
+//	echo "..." | crontab           # 从 stdin 替换 crontab
+//	crontab --all                   # 列出所有来源的任务
+func makeCrontabCmd(engine *cron.Engine) func(ctx context.Context, args []string, stdin string) (string, error) {
 	return func(ctx context.Context, args []string, stdin string) (string, error) {
 		user := vos.Env(ctx, "USER")
 		if user == "" {
@@ -137,7 +138,7 @@ func crontabHelp() string {
   echo "..." | crontab            从 stdin 替换 crontab`
 }
 
-func listSource(engine *Engine, source, user string) (string, error) {
+func listSource(engine *cron.Engine, source, user string) (string, error) {
 	jobs := engine.JobsBySource(source)
 	if len(jobs) == 0 {
 		return fmt.Sprintf("%s 的 crontab 为空", user), nil
@@ -146,12 +147,12 @@ func listSource(engine *Engine, source, user string) (string, error) {
 	var sb strings.Builder
 	sb.WriteString(fmt.Sprintf("%s 的 crontab (%d 条):\n", user, len(jobs)))
 	for i, j := range jobs {
-		sb.WriteString(fmt.Sprintf("  %d. %s\n", i+1, FormatJob(j)))
+		sb.WriteString(fmt.Sprintf("  %d. %s\n", i+1, cron.FormatJob(j)))
 	}
 	return sb.String(), nil
 }
 
-func listAllJobs(engine *Engine) string {
+func listAllJobs(engine *cron.Engine) string {
 	sources := engine.Sources()
 	if len(sources) == 0 {
 		return "无已注册的定时任务"
@@ -163,16 +164,15 @@ func listAllJobs(engine *Engine) string {
 		jobs := engine.JobsBySource(src)
 		sb.WriteString(fmt.Sprintf("\n[%s] (%d 条)\n", src, len(jobs)))
 		for i, j := range jobs {
-			sb.WriteString(fmt.Sprintf("  %d. %s\n", i+1, FormatJob(j)))
+			sb.WriteString(fmt.Sprintf("  %d. %s\n", i+1, cron.FormatJob(j)))
 		}
 	}
 	return sb.String()
 }
 
-func runJobN(ctx context.Context, engine *Engine, source string, n int) (string, error) {
+func runJobN(ctx context.Context, engine *cron.Engine, source string, n int) (string, error) {
 	jobs := engine.JobsBySource(source)
 	if n < 1 || n > len(jobs) {
-		// Also try to run from all jobs
 		allJobs := engine.AllJobs()
 		if n < 1 || n > len(allJobs) {
 			return fmt.Sprintf("error: 任务序号 %d 超出范围 (共 %d 条)", n, len(allJobs)), nil
@@ -181,24 +181,22 @@ func runJobN(ctx context.Context, engine *Engine, source string, n int) (string,
 		if err := engine.RunJob(ctx, job); err != nil {
 			return fmt.Sprintf("执行失败: %v", err), nil
 		}
-		return fmt.Sprintf("已执行: %s", FormatJob(job)), nil
+		return fmt.Sprintf("已执行: %s", cron.FormatJob(job)), nil
 	}
 
 	job := jobs[n-1]
 	if err := engine.RunJob(ctx, job); err != nil {
 		return fmt.Sprintf("执行失败: %v", err), nil
 	}
-	return fmt.Sprintf("已执行: %s", FormatJob(job)), nil
+	return fmt.Sprintf("已执行: %s", cron.FormatJob(job)), nil
 }
 
-func appendToSource(engine *Engine, source, user, line string) (string, error) {
-	// Validate the line is parseable
-	_, err := ParseCrontab("validate", line)
+func appendToSource(engine *cron.Engine, source, user, line string) (string, error) {
+	_, err := cron.ParseCrontab("validate", line)
 	if err != nil {
 		return fmt.Sprintf("error: 无效的 crontab 行: %v", err), nil
 	}
 
-	// Append to existing content
 	current := engine.SourceContent(source)
 	newContent := current + line + "\n"
 

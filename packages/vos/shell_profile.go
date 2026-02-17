@@ -3,6 +3,7 @@ package vos
 import (
 	"context"
 	"io"
+	"log/slog"
 	"strings"
 )
 
@@ -48,6 +49,7 @@ func (s *Shell) loadProfileDir(ctx context.Context, base string) {
 func (s *Shell) loadProfileFile(ctx context.Context, path string) {
 	rc, err := s.vos.Open(ctx, path)
 	if err != nil {
+		slog.Debug("shell: failed to open profile file", "path", path, "error", err)
 		// File doesn't exist or can't be read, skip
 		return
 	}
@@ -69,6 +71,7 @@ func (s *Shell) loadProfileFile(ctx context.Context, path string) {
 		// Parse export VAR=value or VAR=value
 		varName, varValue := parseExportLine(line)
 		if varName != "" {
+			slog.Debug("shell: loaded profile variable", "varName", varName, "varValue", varValue)
 			s.Env.Set(varName, varValue)
 		}
 	}

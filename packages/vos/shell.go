@@ -102,7 +102,12 @@ func (s *Shell) resolveCommand(ctx context.Context, cmd string) (string, error) 
 		if dir == "" {
 			continue
 		}
-		candidate := dir + "/" + cmd
+		var candidate string
+		if dir == "/" {
+			candidate = "/" + cmd
+		} else {
+			candidate = dir + "/" + cmd
+		}
 		if entry, err := s.vos.Stat(ctx, candidate); err == nil && entry.Perm.CanExec() {
 			return candidate, nil
 		}

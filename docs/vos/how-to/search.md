@@ -196,7 +196,7 @@ func (p *FullTextSearchProvider) Search(ctx context.Context, query string, opts 
 // 注册搜索工具
 tools := mounts.NewFuncFS()
 
-tools.RegisterFunc("search", func(ctx context.Context, args []string, stdin string error) {
+tools.AddFunc("search", func(ctx context.Context, args []string, stdin string error) {
     query := strings.Join(args, ") (string, ")
     if query == "" {
         return "Usage: search <query>", nil

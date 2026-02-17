@@ -52,35 +52,35 @@ func NewShellCommands(v *vos.VirtualOS, user string, vosHomePath string, agentMg
 
 // registerAdminCommands 注册管理命令到 /sbin
 func (sc *ShellCommands) registerAdminCommands() {
-	sc.sbin.RegisterFunc("list_models", sc.listModelsCmd, mounts.FuncMeta{
+	sc.sbin.AddFunc("list_models", sc.listModelsCmd, mounts.FuncMeta{
 		Description: "列出所有可用模型",
 		Usage:       "list_models",
 	})
-	sc.sbin.RegisterFunc("list_agents", sc.listAgentsCmd, mounts.FuncMeta{
+	sc.sbin.AddFunc("list_agents", sc.listAgentsCmd, mounts.FuncMeta{
 		Description: "列出所有 Agent",
 		Usage:       "list_agents",
 	})
-	sc.sbin.RegisterFunc("switch_model", sc.switchModelCmd, mounts.FuncMeta{
+	sc.sbin.AddFunc("switch_model", sc.switchModelCmd, mounts.FuncMeta{
 		Description: "切换当前 Agent 使用的模型",
 		Usage:       "switch_model <model_name>",
 	})
-	sc.sbin.RegisterFunc("switch_agent", sc.switchAgentCmd, mounts.FuncMeta{
+	sc.sbin.AddFunc("switch_agent", sc.switchAgentCmd, mounts.FuncMeta{
 		Description: "切换当前 Channel 绑定的 Agent",
 		Usage:       "switch_agent <agent_name>",
 	})
-	sc.sbin.RegisterFunc("create_agent", sc.createAgentCmd, mounts.FuncMeta{
+	sc.sbin.AddFunc("create_agent", sc.createAgentCmd, mounts.FuncMeta{
 		Description: "创建新 Agent",
 		Usage:       "create_agent <name> <provider> <model>",
 	})
-	sc.sbin.RegisterFunc("bind_channel", sc.bindChannelCmd, mounts.FuncMeta{
+	sc.sbin.AddFunc("bind_channel", sc.bindChannelCmd, mounts.FuncMeta{
 		Description: "绑定 Channel 到 Agent",
 		Usage:       "bind_channel <channel_id> <agent_name>",
 	})
-	sc.sbin.RegisterFunc("list_channels", sc.listChannelsCmd, mounts.FuncMeta{
+	sc.sbin.AddFunc("list_channels", sc.listChannelsCmd, mounts.FuncMeta{
 		Description: "列出 Channel 绑定",
 		Usage:       "list_channels",
 	})
-	sc.sbin.RegisterFunc("add_model", sc.addModelCmd, mounts.FuncMeta{
+	sc.sbin.AddFunc("add_model", sc.addModelCmd, mounts.FuncMeta{
 		Description: "添加模型",
 		Usage:       "add_model",
 	})

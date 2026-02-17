@@ -411,7 +411,7 @@ Uptime: 15 days 3 hours
 	funcFS := mounts.NewFuncFS()
 
 	// 注册 greet 函数
-	funcFS.RegisterFunc("greet", func(_ context.Context, args []string, stdin string) (string, error) {
+	funcFS.AddFunc("greet", func(_ context.Context, args []string, stdin string) (string, error) {
 		name := "World"
 		if len(args) > 0 {
 			name = strings.Join(args, " ")
@@ -423,7 +423,7 @@ Uptime: 15 days 3 hours
 	})
 
 	// 注册 echo 函数
-	funcFS.RegisterFunc("echo", func(_ context.Context, args []string, stdin string) (string, error) {
+	funcFS.AddFunc("echo", func(_ context.Context, args []string, stdin string) (string, error) {
 		result := strings.Join(args, " ")
 		if stdin != "" {
 			result = stdin
@@ -435,7 +435,7 @@ Uptime: 15 days 3 hours
 	})
 
 	// 注册 count 函数
-	funcFS.RegisterFunc("count", func(_ context.Context, args []string, stdin string) (string, error) {
+	funcFS.AddFunc("count", func(_ context.Context, args []string, stdin string) (string, error) {
 		input := stdin
 		if len(args) > 0 {
 			input = strings.Join(args, " ")
@@ -451,7 +451,7 @@ Uptime: 15 days 3 hours
 	})
 
 	// 注册 uppercase 函数
-	funcFS.RegisterFunc("uppercase", func(_ context.Context, args []string, stdin string) (string, error) {
+	funcFS.AddFunc("uppercase", func(_ context.Context, args []string, stdin string) (string, error) {
 		input := stdin
 		if len(args) > 0 {
 			input = strings.Join(args, " ")

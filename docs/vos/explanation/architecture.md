@@ -199,7 +199,7 @@ type MountTable struct {
 
 ```go
 funcfs := mounts.NewFuncFS()
-funcfs.RegisterFunc("mycommand", myHandler, mounts.FuncMeta{})
+funcfs.AddFunc("mycommand", myHandler, mounts.FuncMeta{})
 v.Mount("/bin", funcfs)
 ```
 

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/jackfish212/jackfish/bus"
 	"github.com/jackfish212/jackfish/channels"
 	"github.com/jackfish212/jackfish/config"
 )
@@ -16,18 +17,20 @@ type MessageRouter struct {
 	agentMgr  *AgentManager
 	shellCmds *ShellCommands
 	client    *channels.FeishuClient
+	msgBus    *bus.MessageBus
 }
 
 // NewMessageRouter 创建消息路由器
-func NewMessageRouter(agentMgr *AgentManager, shellCmds *ShellCommands, client *channels.FeishuClient) *MessageRouter {
+func NewMessageRouter(agentMgr *AgentManager, shellCmds *ShellCommands, client *channels.FeishuClient, msgBus *bus.MessageBus) *MessageRouter {
 	return &MessageRouter{
 		agentMgr:  agentMgr,
 		shellCmds: shellCmds,
 		client:    client,
+		msgBus:    msgBus,
 	}
 }
 
-// HandleMessage 处理接收到的消息
+// HandleMessage 处理接收到的消息（直接调用，兼容旧路径）
 func (mr *MessageRouter) HandleMessage(msg *channels.InboundMessage) {
 	slog.Info("Router received message", "sender", msg.SenderID, "chat", msg.ChatID, "content", msg.Content)
 
@@ -39,6 +42,21 @@ func (mr *MessageRouter) HandleMessage(msg *channels.InboundMessage) {
 
 	// 交给 Agent 处理
 	mr.handleAgentMessage(msg)
+}
+
+// HandleBusMessage 处理从 MessageBus 消费的入站消息
+func (mr *MessageRouter) HandleBusMessage(busMsg *bus.InboundMessage) {
+	// 转换为 channels.InboundMessage 以复用已有逻辑
+	msg := &channels.InboundMessage{
+		MessageID:  busMsg.MessageID,
+		ChatID:     busMsg.ChatID,
+		ChatType:   busMsg.ChatType,
+		SenderID:   busMsg.SenderID,
+		SenderName: busMsg.SenderName,
+		Content:    busMsg.Content,
+		Metadata:   busMsg.Metadata,
+	}
+	mr.HandleMessage(msg)
 }
 
 // handleShellCommand 处理 Shell 命令
@@ -133,8 +151,11 @@ func (mr *MessageRouter) handleAgentMessage(msg *channels.InboundMessage) {
 func handleAgentMessage(ctx context.Context, client *channels.FeishuClient, msg *channels.InboundMessage, agent *Agent, channelKey string) {
 	slog.Debug("Agent starting to process message", "sender", msg.SenderID)
 
-	// 创建流缓冲区
-	buffer := NewStreamBuffer(ctx, client, msg)
+	// 创建流缓冲区，通过 SendFunc 闭包绑定 FeishuClient 的回复方法
+	sendFn := func(ctx context.Context, content string) error {
+		return client.ReplyText(ctx, msg, content)
+	}
+	buffer := NewStreamBuffer(ctx, sendFn)
 	defer buffer.Close()
 
 	// 创建输出通道
