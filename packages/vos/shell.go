@@ -146,7 +146,12 @@ func (s *Shell) Execute(ctx context.Context, cmdLine string) *ExecResult {
 		}
 		// Parse redirection from the single segment.
 		redir, cmdPart := parseRedirection(seg)
-		return s.executeSingle(ctx, strings.TrimSpace(cmdPart), nil, redir)
+		cmdPart = strings.TrimSpace(cmdPart)
+		// Handle 2>&1 after parsing other redirections
+		if redir != nil {
+			cmdPart, redir.stderrToStdout = parseStderrToStdout(cmdPart)
+		}
+		return s.executeSingle(ctx, cmdPart, nil, redir)
 	}
 
 	// Multi-segment pipe: stream intermediate segments, buffer only the final segment.
@@ -167,6 +172,11 @@ func (s *Shell) Execute(ctx context.Context, cmdLine string) *ExecResult {
 		// Parse redirection from each segment.
 		redir, cmdPart := parseRedirection(seg)
 		cmdPart = strings.TrimSpace(cmdPart)
+
+		// Handle 2>&1 after parsing other redirections
+		if redir != nil {
+			cmdPart, redir.stderrToStdout = parseStderrToStdout(cmdPart)
+		}
 
 		isLast := i == len(pipeSegs)-1
 		if isLast {

@@ -133,17 +133,24 @@ func splitBySemicolon(s string) []string {
 
 // redirection holds output redirection info.
 type redirection struct {
-	path   string
-	append bool
+	path             string
+	append           bool
+	isStderr         bool // 2> or 2>>
+	isCombined       bool // &> or &>>
+	stderrToStdout   bool // 2>&1
 }
 
-// filterRedirectionArgs removes redirection tokens (>, >>) and their targets from args.
+// filterRedirectionArgs removes redirection tokens and their targets from args.
 func filterRedirectionArgs(args []string) []string {
 	var result []string
 	for i := 0; i < len(args); i++ {
-		if args[i] == ">" || args[i] == ">>" {
-			// Skip the redirection operator and its target (next arg).
+		// Skip all redirection operators and their targets
+		if args[i] == ">" || args[i] == ">>" || args[i] == "2>" || args[i] == "2>>" || args[i] == "&>" || args[i] == "&>>" {
 			i++ // skip target
+			continue
+		}
+		// Skip 2>&1 (no target)
+		if args[i] == "2>&1" {
 			continue
 		}
 		result = append(result, args[i])
@@ -151,11 +158,13 @@ func filterRedirectionArgs(args []string) []string {
 	return result
 }
 
-// parseRedirection parses output redirection (>, >>) from command line.
+// parseRedirection parses output redirection (>, >>, 2>, 2>>, &>, &>>) from command line.
 // Returns (redirection info, remaining command line).
+// Note: 2>&1 is handled separately via parseStderrToStdout.
 func parseRedirection(s string) (*redirection, string) {
 	var redir redirection
 	var inSingle, inDouble bool
+	var operatorPos int // position of the redirection operator
 
 	for i := 0; i < len(s); i++ {
 		ch := s[i]
@@ -165,32 +174,81 @@ func parseRedirection(s string) (*redirection, string) {
 		case ch == '"' && !inSingle:
 			inDouble = !inDouble
 		case ch == '>' && !inSingle && !inDouble:
-			// Check for >> (append) or > (overwrite)
+			operatorPos = i
+			// Check for &>> (combined append)
+			if i+1 < len(s) && s[i+1] == '&' {
+				if i+2 < len(s) && s[i+2] == '>' {
+					redir.append = true
+					redir.isCombined = true
+					i += 2 // skip &>
+					goto parsePath
+				}
+			}
+			// Check for &> (combined overwrite)
+			if i+1 < len(s) && s[i+1] == '&' {
+				redir.isCombined = true
+				i++ // skip &
+				goto parsePath
+			}
+			// Check for >> (append)
 			if i+1 < len(s) && s[i+1] == '>' {
 				redir.append = true
 				i++ // skip second >
+				goto parsePath
 			}
-			// Get the file path after > or >>
-			i++
-			// Skip whitespace
-			for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
-				i++
+			// Regular > (overwrite)
+			goto parsePath
+		case ch == '2' && !inSingle && !inDouble:
+			// Check for 2>> (stderr append)
+			if i+1 < len(s) && s[i+1] == '>' {
+				operatorPos = i
+				if i+2 < len(s) && s[i+2] == '>' {
+					redir.append = true
+					redir.isStderr = true
+					i += 2 // skip >>
+					goto parsePath
+				}
+				// 2> (stderr overwrite)
+				redir.isStderr = true
+				i++ // skip >
+				goto parsePath
 			}
-			if i >= len(s) {
-				return nil, s[:i]
-			}
-			// Extract file path (until whitespace or end)
-			start := i
-			for i < len(s) && s[i] != ' ' && s[i] != '\t' {
-				i++
-			}
-			redir.path = s[start:i]
-			// Return command part and redirect info
-			cmdPart := strings.TrimSpace(s[:start])
-			return &redir, cmdPart
+			// Not 2> or 2>>, continue
 		}
+		continue
+
+	parsePath:
+		// Get the file path after the operator
+		i++
+		// Skip whitespace
+		for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+			i++
+		}
+		if i >= len(s) {
+			return nil, s[:operatorPos]
+		}
+		// Extract file path (until whitespace or end)
+		start := i
+		for i < len(s) && s[i] != ' ' && s[i] != '\t' {
+			i++
+		}
+		redir.path = s[start:i]
+		// Return command part and redirect info (use operatorPos, not start)
+		cmdPart := strings.TrimSpace(s[:operatorPos])
+		return &redir, cmdPart
 	}
 	return nil, s
+}
+
+// parseStderrToStdout checks if the command ends with 2>&1 and sets the flag.
+// Returns (modified command line, has stderr to stdout).
+func parseStderrToStdout(s string) (string, bool) {
+	s = strings.TrimSpace(s)
+	if strings.HasSuffix(s, "2>&1") {
+		cmdPart := strings.TrimSpace(s[:len(s)-4])
+		return cmdPart, true
+	}
+	return s, false
 }
 
 // tokenize splits a command line into tokens, respecting single and double

@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"strings"
 )
 
@@ -76,7 +77,10 @@ func (s *Shell) executeSingleStream(ctx context.Context, cmdLine string, stdin i
 
 // executeSingle runs a single command (no pipes).
 // If redir is not nil, command output is written to the specified file.
+// Note: Since VOS Exec only returns stdout (no separate stderr), stderr redirections
+// (2>, 2>>, 2>&1) are treated the same as stdout redirections.
 func (s *Shell) executeSingle(ctx context.Context, cmdLine string, stdin io.Reader, redir *redirection) *ExecResult {
+	slog.Debug("executeSingle called", "cmdLine", cmdLine, "hasRedir", redir != nil)
 	// Expand environment variables for each command execution
 	cmdLine = s.expandEnvVars(cmdLine)
 
@@ -89,7 +93,7 @@ func (s *Shell) executeSingle(ctx context.Context, cmdLine string, stdin io.Read
 		return &ExecResult{}
 	}
 	cmd := args[0]
-	// Filter out redirection tokens from args (>, >>, and redirect target).
+	// Filter out redirection tokens from args (>, >>, 2>, 2>>, &>, &>>, 2>&1 and their targets).
 	cmdArgs := filterRedirectionArgs(args[1:])
 
 	switch cmd {
@@ -98,7 +102,12 @@ func (s *Shell) executeSingle(ctx context.Context, cmdLine string, stdin io.Read
 	case "pwd":
 		return &ExecResult{Output: s.Env.Get("PWD") + "\n"}
 	case "echo":
-		return s.cmdEcho(cmdArgs)
+		result := s.cmdEcho(cmdArgs)
+		if redir != nil {
+			// Write output to file (for stderr redirections, treat same as stdout)
+			return s.writeOutput(ctx, redir, result.Output)
+		}
+		return result
 	case "env":
 		return s.cmdEnv()
 	case "history":
@@ -107,7 +116,12 @@ func (s *Shell) executeSingle(ctx context.Context, cmdLine string, stdin io.Read
 
 	path, err := s.resolveCommand(ctx, cmd)
 	if err != nil {
-		return &ExecResult{Output: err.Error() + "\n", Code: 1}
+		errMsg := err.Error() + "\n"
+		if redir != nil {
+			// Write error message to file (for stderr redirections, treat same as stdout)
+			return s.writeOutput(ctx, redir, errMsg)
+		}
+		return &ExecResult{Output: errMsg, Code: 1}
 	}
 
 	// If resolved path is a directory, list it (ls <path>).
@@ -139,7 +153,12 @@ func (s *Shell) executeSingle(ctx context.Context, cmdLine string, stdin io.Read
 	ctx = WithEnv(ctx, map[string]string{"PWD": s.Env.Get("PWD"), "PATH": s.Env.Get("PATH")})
 	rc, execErr := s.vos.Exec(ctx, path, cmdArgs, stdin)
 	if execErr != nil {
-		return &ExecResult{Output: fmt.Sprintf("%s: %v\n", cmd, execErr), Code: 1}
+		errMsg := fmt.Sprintf("%s: %v\n", cmd, execErr)
+		if redir != nil {
+			// Write error message to file (for stderr redirections, treat same as stdout)
+			return s.writeOutput(ctx, redir, errMsg)
+		}
+		return &ExecResult{Output: errMsg, Code: 1}
 	}
 	defer rc.Close()
 	var buf bytes.Buffer
@@ -154,6 +173,7 @@ func (s *Shell) executeSingle(ctx context.Context, cmdLine string, stdin io.Read
 // writeOutput writes command output to a file according to redirection spec.
 func (s *Shell) writeOutput(ctx context.Context, redir *redirection, output string) *ExecResult {
 	targetPath := s.absPath(redir.path)
+	slog.Debug("writeOutput", "path", targetPath, "output", output)
 
 	var r io.Reader
 	if redir.append {
@@ -193,6 +213,10 @@ func (s *Shell) executeLogicalOps(ctx context.Context, segments []logicalSegment
 		if i == len(segments)-1 {
 			redir, cmdPart = parseRedirection(seg.cmd)
 			cmdPart = strings.TrimSpace(cmdPart)
+			// Handle 2>&1 after parsing other redirections
+			if redir != nil {
+				cmdPart, redir.stderrToStdout = parseStderrToStdout(cmdPart)
+			}
 		}
 
 		// Execute the command
