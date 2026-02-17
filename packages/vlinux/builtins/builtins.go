@@ -71,6 +71,10 @@ func RegisterBuiltins(v *vos.VirtualOS, mountPath string) error {
 		Description: "Move (rename) files",
 		Usage:       "mv <source> <dest>",
 	})
+	fs.RegisterExecFunc("uname", builtinUname(), mounts.FuncMeta{
+		Description: "Print system information",
+		Usage:       "uname [-a|-s|-n|-r|-v|-m]",
+	})
 
 	return v.Mount(mountPath, fs)
 }

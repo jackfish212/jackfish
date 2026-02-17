@@ -13,14 +13,13 @@ import (
 // loadProfileEnv loads environment variables from:
 //   - /etc/profile and /etc/profile.d/*.sh
 //   - /run/profile and /run/profile.d/*.sh
+//
 // It silently skips if these files do not exist.
 func (s *Shell) loadProfileEnv() {
 	ctx := context.Background()
 
 	// Load from /etc/profile and /etc/profile.d/
 	s.loadProfileDir(ctx, "/etc")
-	// Load from /run/profile and /run/profile.d/
-	s.loadProfileDir(ctx, "/run")
 }
 
 // loadProfileDir loads profile files from a base directory (e.g., /etc, /run).

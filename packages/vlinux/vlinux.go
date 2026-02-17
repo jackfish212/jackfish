@@ -9,6 +9,9 @@ import (
 	"github.com/jackfish212/jackfish/vos/mounts"
 )
 
+// Default PATH for the shell
+const defaultPath = "/usr/bin:/sbin"
+
 // MountRootFS mounts a root filesystem with standard Linux directory structure
 // at "/" on the given VirtualOS. Returns the MemFS provider for further customization.
 func MountRootFS(v *vos.VirtualOS) (*mounts.MemFS, error) {
@@ -35,7 +38,6 @@ func MountRootFS(v *vos.VirtualOS) (*mounts.MemFS, error) {
 		"var",
 		"var/log",
 		"var/tmp",
-		"proc",
 		"dev",
 		"sys",
 	}
@@ -44,19 +46,26 @@ func MountRootFS(v *vos.VirtualOS) (*mounts.MemFS, error) {
 		memRoot.AddDir(dir)
 	}
 
+	// Create /etc/profile with default PATH
+	profileContent := "export PATH=" + defaultPath + "\n"
+	memRoot.AddFile("etc/profile", []byte(profileContent), vos.PermRO)
+
 	return memRoot, nil
 }
 
 // RegisterBuiltins registers standard Linux commands as builtins at /bin.
 func RegisterBuiltins(v *vos.VirtualOS) error {
-	return builtins.RegisterBuiltins(v, "/bin")
+	return builtins.RegisterBuiltins(v, "/usr/bin")
 }
 
 // Configure configures a VirtualOS with standard Linux filesystem structure
 // and registers builtins. This is a convenience function that combines
-// MountRootFS and RegisterBuiltins.
+// MountRootFS, MountProc, and RegisterBuiltins.
 func Configure(v *vos.VirtualOS) error {
 	if _, err := MountRootFS(v); err != nil {
+		return err
+	}
+	if err := MountProc(v); err != nil {
 		return err
 	}
 	return RegisterBuiltins(v)

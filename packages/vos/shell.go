@@ -54,8 +54,11 @@ func NewShell(v *VirtualOS, user string) *Shell {
 	if user == "root" {
 		env.Set("HOME", "/root")
 	} else {
-		env.Set("HOME", "/home/"+user)
+		env.Set("HOME", "/home/" + user)
 	}
+	// Append ~/.bin to PATH
+	home := env.Get("HOME")
+	env.Set("PATH", env.Get("PATH")+":"+home+"/.bin")
 	sh := &Shell{vos: v, Env: env, history: []string{}}
 	// Load /etc/profile and /etc/profile.d/*.sh
 	sh.loadProfileEnv()
