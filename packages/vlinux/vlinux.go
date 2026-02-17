@@ -45,6 +45,7 @@ func MountRootFS(v *vos.VirtualOS) (*mounts.MemFS, error) {
 		"var/spool/cron",
 		"dev",
 		"sys",
+		"proc",
 	}
 
 	for _, dir := range dirs {
