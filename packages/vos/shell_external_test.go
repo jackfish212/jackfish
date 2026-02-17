@@ -800,3 +800,83 @@ func TestShellFindWithBuiltins(t *testing.T) {
 		}
 	})
 }
+
+// TestHereDocumentParsing 验证用户使用 here-document 语法 << 的场景。
+// 用户故事：用户想要使用 bash 风格的 here-document 语法，将多行内容作为命令的 stdin 输入。
+func TestHereDocumentParsing(t *testing.T) {
+	ctx := context.Background()
+	v := vos.New()
+	builtins.RegisterBuiltins(v, "/bin")
+	mem := mounts.NewMemFS(vos.PermRW)
+	if err := v.Mount("/tmp", mem); err != nil {
+		t.Fatal(err)
+	}
+	s := v.Shell("root")
+
+	tests := []struct {
+		name      string
+		userStory string
+		input     string
+		wantCode  int
+		wantOut   string
+	}{
+		{
+			name:      "基本 here-document",
+			userStory: "用户使用 << EOF 将多行内容作为 cat 命令的输入",
+			input:     "cat << EOF\nhello\nworld\nEOF",
+			wantCode:  0,
+			wantOut:   "hello\nworld\n",
+		},
+		{
+			name:      "带引号的 delimiter 不展开变量",
+			userStory: "用户使用 << 'EOF' 让 delimiter 内的变量不被展开",
+			input:     "cat << 'EOF'\n$VAR\nEOF",
+			wantCode:  0,
+			wantOut:   "$VAR\n",
+		},
+		{
+			name:      "不带引号的 delimiter 展开变量",
+			userStory: "用户使用 << EOF 让 delimiter 内的变量被展开",
+			input:     "cat << EOF\n$HOME\nEOF",
+			wantCode:  0,
+			wantOut:   "/root\n",
+		},
+		{
+			name:      "here-document 追加到文件",
+			userStory: "用户使用 cat << EOF > file 将 here-document 内容写入文件",
+			input:     "cat << EOF > /tmp/heredoc_test.txt\ntest content\nEOF",
+			wantCode:  0,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Execute the command
+			result := s.Execute(ctx, tt.input)
+
+			// Verify result code
+			if result.Code != tt.wantCode {
+				t.Errorf("expected code %d, got %d, output: %q", tt.wantCode, result.Code, result.Output)
+			}
+
+			// Verify output if specified
+			if tt.wantOut != "" && result.Output != tt.wantOut {
+				t.Errorf("expected output %q, got %q", tt.wantOut, result.Output)
+			}
+
+			// If file redirection was used, verify file content
+			if strings.Contains(tt.input, ">") {
+				rc, err := v.Open(ctx, "/tmp/heredoc_test.txt")
+				if err != nil {
+					t.Errorf("failed to open file: %v", err)
+					return
+				}
+				defer rc.Close()
+				content, _ := io.ReadAll(rc)
+				if string(content) != "test content\n" {
+					t.Errorf("expected file content 'test content\\n', got %q", string(content))
+				}
+			}
+		})
+	}
+}
