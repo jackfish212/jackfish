@@ -4,24 +4,30 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/jackfish212/jackfish/vlinux"
 	vos "github.com/jackfish212/jackfish/vos"
 	"github.com/jackfish212/jackfish/vos/mounts"
-	"github.com/jackfish212/jackfish/vlinux"
 )
 
 // initVOS 初始化 VOS
 // 创建虚拟操作系统，挂载系统目录（/docs, /tmp）
-func initVOS() (*vos.VirtualOS, error) {
+// 返回 VirtualOS 和 rootFS（根文件系统 MemFS），便于后续注册命令
+func initVOS() (*vos.VirtualOS, *mounts.MemFS, error) {
 	slog.Info("[Phase 1/3] 初始化 VOS...")
 	slog.Debug("Creating VOS instance with logger")
 
 	v := vos.New()
-	if err := vlinux.Configure(v); err != nil {
-		return nil, fmt.Errorf("init vlinux: %w", err)
+
+	// 使用 vlinux.Configure 初始化（带分级日志），返回 rootFS 用于后续自定义
+	rootFS, err := vlinux.Configure(v)
+	if err != nil {
+		return nil, nil, fmt.Errorf("vlinux configure: %w", err)
 	}
 
+	// 更新 PATH，加入 /bin（用于 crontab 等系统命令）
+	rootFS.AddFile("etc/profile", []byte("export PATH=/bin:/usr/bin:/sbin\n"), vos.PermRO)
+
 	slog.Debug("Mounting /docs (memory filesystem)")
-	// 挂载文档目录（内存文件系统）
 	docs := mounts.NewMemFS(vos.PermRW)
 	docs.AddFile("readme.md", []byte(`# JF Shell 帮助
 
@@ -46,14 +52,14 @@ JF 提供以下 Shell 命令：
 - mount: 查看挂载点
 - uname [-a]: 显示系统信息
 - cat /proc/version: 显示版本信息
+- crontab [--list|--append|--remove]: 管理定时任务
 `), vos.PermRO)
 	v.Mount("/docs", docs)
 
 	slog.Debug("Mounting /tmp (memory filesystem)")
-	// 挂载临时目录（可写）
 	tmp := mounts.NewMemFS(vos.PermRW)
 	v.Mount("/tmp", tmp)
 
 	slog.Info("[Phase 1/3] VOS 初始化完成")
-	return v, nil
+	return v, rootFS, nil
 }

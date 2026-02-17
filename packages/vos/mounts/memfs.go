@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"sort"
 	"strings"
 	"sync"
@@ -15,7 +16,7 @@ import (
 
 // Compile-time interface checks.
 var (
-	_ types.Provider    = (*MemFS)(nil)
+	_ types.Provider   = (*MemFS)(nil)
 	_ types.Readable   = (*MemFS)(nil)
 	_ types.Writable   = (*MemFS)(nil)
 	_ types.Executable = (*MemFS)(nil)
@@ -75,6 +76,7 @@ func (fs *MemFS) AddFile(path string, content []byte, perm types.Perm) {
 		perm:     perm,
 		modified: time.Now(),
 	}
+	slog.Debug("memfs: added file", "path", path, "size", len(content), "perm", perm)
 }
 
 // AddDir adds a directory marker.
@@ -86,6 +88,7 @@ func (fs *MemFS) AddDir(path string) {
 		perm:     types.PermRX,
 		modified: time.Now(),
 	}
+	slog.Debug("memfs: added directory", "path", path)
 }
 
 // RegisterFunc registers a function as an executable binary.
@@ -215,7 +218,7 @@ func (fs *MemFS) List(_ context.Context, path string, _ types.ListOpts) ([]types
 				Perm:  types.PermRX,
 			})
 		} else {
-			entries = append(entries, *f.toEntry(prefix+name))
+			entries = append(entries, *f.toEntry(prefix + name))
 		}
 	}
 

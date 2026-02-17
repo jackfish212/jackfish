@@ -12,12 +12,14 @@ import (
 // ---------------------------------------------------------------------------
 
 // mockProvider is a simple test implementation of Provider.
+// It treats every path as a directory for testing mount point validation.
 type mockProvider struct {
 	name string
 }
 
 func (m *mockProvider) Stat(ctx context.Context, path string) (*Entry, error) {
-	return &Entry{Name: m.name, Path: path, IsDir: path == "", Perm: PermRX}, nil
+	// Treat all paths as directories for testing
+	return &Entry{Name: m.name, Path: path, IsDir: true, Perm: PermRX}, nil
 }
 
 func (m *mockProvider) List(ctx context.Context, path string, opts ListOpts) ([]Entry, error) {

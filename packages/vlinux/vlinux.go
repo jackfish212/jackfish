@@ -4,6 +4,8 @@
 package vlinux
 
 import (
+	"log/slog"
+
 	"github.com/jackfish212/jackfish/vlinux/builtins"
 	"github.com/jackfish212/jackfish/vos"
 	"github.com/jackfish212/jackfish/vos/mounts"
@@ -31,6 +33,7 @@ func MountRootFS(v *vos.VirtualOS) (*mounts.MemFS, error) {
 		"usr/sbin",
 		"usr/local/bin",
 		"etc",
+		"etc/cron.d",
 		"home",
 		"root",
 		"tmp",
@@ -38,6 +41,8 @@ func MountRootFS(v *vos.VirtualOS) (*mounts.MemFS, error) {
 		"var",
 		"var/log",
 		"var/tmp",
+		"var/spool",
+		"var/spool/cron",
 		"dev",
 		"sys",
 	}
@@ -61,12 +66,27 @@ func RegisterBuiltins(v *vos.VirtualOS) error {
 // Configure configures a VirtualOS with standard Linux filesystem structure
 // and registers builtins. This is a convenience function that combines
 // MountRootFS, MountProc, and RegisterBuiltins.
-func Configure(v *vos.VirtualOS) error {
-	if _, err := MountRootFS(v); err != nil {
-		return err
+// Returns the root MemFS for further customization.
+func Configure(v *vos.VirtualOS) (*mounts.MemFS, error) {
+	slog.Debug("vlinux: starting configuration")
+	rootFS, err := MountRootFS(v)
+	if err != nil {
+		slog.Error("vlinux: failed to mount root filesystem", "error", err)
+		return nil, err
 	}
+	slog.Info("vlinux: root filesystem mounted successfully")
+
 	if err := MountProc(v); err != nil {
-		return err
+		slog.Error("vlinux: failed to mount /proc", "error", err)
+		return nil, err
 	}
-	return RegisterBuiltins(v)
+	slog.Info("vlinux: /proc mounted successfully")
+
+	if err := RegisterBuiltins(v); err != nil {
+		slog.Error("vlinux: failed to register builtins", "error", err)
+		return nil, err
+	}
+	slog.Info("vlinux: builtins registered successfully")
+	slog.Debug("vlinux: configuration complete")
+	return rootFS, nil
 }

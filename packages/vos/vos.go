@@ -27,23 +27,72 @@ func New() *VirtualOS {
 }
 
 // Mount registers a Provider at the given path.
+//
+// Validation rules:
+// 1. Root "/" is always valid for mounting
+// 2. If the path is already a mount point (provider root), cannot mount
+// 3. If parent directory is a mounted provider, the path must exist as a directory within it
 func (v *VirtualOS) Mount(path string, p Provider) error {
 	path = CleanPath(path)
 
-	// Check if parent directory exists.
-	// If mount path is not root ("/"), we need to ensure the parent directory exists.
-	if path != "/" {
-		parent := stdpath.Dir(path)
-		parent = CleanPath(parent)
+	// Rule 1: Root "/" is always valid for mounting.
+	if path == "/" {
+		return v.mounts.Mount(path, p)
+	}
 
-		// Root "/" is always valid as a parent.
-		if parent != "/" {
-			// Check if parent can be resolved (either to a provider or as a virtual directory)
-			if _, _, err := v.mounts.Resolve(parent); err != nil {
-				// Parent doesn't resolve to a provider, check if it's a virtual directory
-				if children := v.mounts.ChildMounts(parent); len(children) == 0 {
-					return fmt.Errorf("%w: %s", ErrParentNotExist, parent)
-				}
+	// Rule 2: Check if path is already a mount point (provider root).
+	// If it resolves exactly to a provider with empty inner path, it's a mount point.
+	if _, inner, err := v.mounts.Resolve(path); err == nil && inner == "" {
+		return fmt.Errorf("%w: %s is already a mount point", ErrAlreadyMounted, path)
+	}
+
+	// Rule 3: Check parent directory.
+	// Parent must be either:
+	// - A mounted provider (check if path exists as directory within it)
+	// - A virtual directory (has child mounts)
+	// - Root "/" with no mounts (allow any path)
+	parent := stdpath.Dir(path)
+	parent = CleanPath(parent)
+
+	// Try to resolve parent to a provider.
+	pp, parentInner, parentErr := v.mounts.Resolve(parent)
+	if parentErr != nil {
+		// Parent doesn't resolve to a provider.
+		// Check if it's a virtual directory (has child mounts).
+		if children := v.mounts.ChildMounts(parent); len(children) == 0 {
+			// No mounted provider and no child mounts - check if this is root with no mounts.
+			// If parent is "/" and has no mounts, allow any path (backward compatibility).
+			if parent == "/" && len(v.mounts.All()) == 0 {
+				return v.mounts.Mount(path, p)
+			}
+			return fmt.Errorf("%w: %s", ErrParentNotExist, parent)
+		}
+		// Parent is a virtual directory - path must not be a mount point (already checked above)
+		return v.mounts.Mount(path, p)
+	}
+
+	// Parent resolved to a provider - check if path exists as a directory within it.
+	// Get the inner path relative to parent provider.
+	// If path = "/a/b" and parent = "/a", then innerPath within parent provider is "b".
+	innerPath := path
+	if len(parent) > 1 {
+		innerPath = path[len(parent)+1:]
+	}
+
+	// Special case: if parent is exact mount point (parentInner == ""), check the path.
+	// If parentInner is not empty, parent is a sub-path of a mount, allow without check.
+	if parentInner == "" {
+		// Try to stat the path within the parent provider.
+		// The parent provider must implement Stat to verify directory existence.
+		if stater, ok := pp.(interface {
+			Stat(context.Context, string) (*Entry, error)
+		}); ok {
+			entry, statErr := stater.Stat(context.Background(), innerPath)
+			if statErr != nil {
+				return fmt.Errorf("%w: %s is not a directory in parent provider", ErrParentNotExist, path)
+			}
+			if !entry.IsDir {
+				return fmt.Errorf("%w: %s is not a directory", ErrParentNotExist, path)
 			}
 		}
 	}

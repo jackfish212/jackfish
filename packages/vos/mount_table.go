@@ -156,6 +156,12 @@ func (t *MountTable) Resolve(fullPath string) (Provider, string, error) {
 			t.rcache.put(fullPath, r.provider, "")
 			return r.provider, "", nil
 		}
+		// Special case: root "/" matches everything
+		if r.path == "/" {
+			inner := fullPath[1:] // Remove leading "/"
+			t.rcache.put(fullPath, r.provider, inner)
+			return r.provider, inner, nil
+		}
 		if strings.HasPrefix(fullPath, r.path+"/") {
 			inner := fullPath[len(r.path)+1:]
 			t.rcache.put(fullPath, r.provider, inner)

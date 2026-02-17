@@ -5,6 +5,7 @@ go 1.24.0
 require (
 	github.com/jackfish212/jackfish/channels v0.0.0
 	github.com/jackfish212/jackfish/config v0.0.0
+	github.com/jackfish212/jackfish/cron v0.0.0
 	github.com/jackfish212/jackfish/llm v0.0.0
 	github.com/jackfish212/jackfish/vos v0.0.0
 )
