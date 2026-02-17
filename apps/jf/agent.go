@@ -3,9 +3,11 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/jackfish212/jackfish/config"
 	"github.com/jackfish212/jackfish/llm"
@@ -55,6 +57,9 @@ func (a *Agent) Process(ctx context.Context, userMessage string, outputChan chan
 	a.shell = shell
 	defer func() { a.shell = nil }()
 
+	// 记录会话开始时间
+	sessionStart := time.Now()
+
 	// 从 VOS 的 ~/AGENT.md 加载系统提示词
 	systemPrompt := a.loadSystemPromptFromVOS()
 
@@ -63,6 +68,11 @@ func (a *Agent) Process(ctx context.Context, userMessage string, outputChan chan
 		{Role: llm.RoleSystem, Content: systemPrompt},
 		{Role: llm.RoleUser, Content: userMessage},
 	}
+
+	// 收集会话日志用于持久化
+	var sessionLog sessionLogData
+	sessionLog.Time = sessionStart
+	sessionLog.UserMessage = userMessage
 
 	maxRounds := a.MaxTurns
 	slog.Debug("Agent starting processing loop", "agent", a.Name, "max_rounds", maxRounds)
@@ -84,12 +94,14 @@ func (a *Agent) Process(ctx context.Context, userMessage string, outputChan chan
 		if resp.Message.Content != "" {
 			slog.Debug("Agent sending text response", "agent", a.Name, "content_len", len(resp.Message.Content))
 			outputChan <- resp.Message.Content
+			sessionLog.AssistantMessages = append(sessionLog.AssistantMessages, resp.Message.Content)
 		}
 
 		// 检查是否有工具调用
 		if len(resp.Message.ToolCalls) == 0 {
 			// 没有工具调用，完成
 			slog.Debug("Agent completed (no tool calls)", "agent", a.Name, "round", round)
+			a.saveSessionLog(ctx, &sessionLog)
 			close(outputChan)
 			return nil
 		}
@@ -116,6 +128,12 @@ func (a *Agent) Process(ctx context.Context, userMessage string, outputChan chan
 			slog.Debug("Agent tool result", "agent", a.Name, "tool", tc.Name, "result_len", len(result))
 			toolResults.WriteString(fmt.Sprintf("   结果:\n%s\n", indentText(result, "   ")))
 
+			// 记录工具调用
+			sessionLog.ToolCalls = append(sessionLog.ToolCalls, toolCallLog{
+				Command: commandArg,
+				Result:  truncateString(result, 500),
+			})
+
 			// 无状态模式：将工具结果直接追加到当前消息列表
 			messages = append(messages, llm.Message{
 				Role:    llm.RoleTool,
@@ -129,8 +147,88 @@ func (a *Agent) Process(ctx context.Context, userMessage string, outputChan chan
 	}
 
 	slog.Warn("Agent reached max rounds", "agent", a.Name, "max_rounds", maxRounds)
+	a.saveSessionLog(ctx, &sessionLog)
 	close(outputChan)
 	return nil
+}
+
+// ---------------------------------------------------------------------------
+// Session logging — 将每次对话持久化到 ~/memory/sessions/YYYY-MM-DD.md
+// ---------------------------------------------------------------------------
+
+// sessionLogData 收集一次 Process 调用的完整会话数据
+type sessionLogData struct {
+	Time              time.Time
+	UserMessage       string
+	AssistantMessages []string
+	ToolCalls         []toolCallLog
+}
+
+// toolCallLog 记录一次工具调用
+type toolCallLog struct {
+	Command string
+	Result  string
+}
+
+// saveSessionLog 将会话日志追加到 ~/memory/sessions/YYYY-MM-DD.md
+func (a *Agent) saveSessionLog(ctx context.Context, data *sessionLogData) {
+	if data == nil || data.UserMessage == "" {
+		return
+	}
+
+	dateStr := data.Time.Format("2006-01-02")
+	timeStr := data.Time.Format("15:04")
+	sessPath := "/home/" + a.Name + "/memory/sessions/" + dateStr + ".md"
+
+	// 构建会话条目
+	var entry strings.Builder
+	entry.WriteString(fmt.Sprintf("## [%s]\n\n", timeStr))
+	entry.WriteString(fmt.Sprintf("**User:** %s\n\n", data.UserMessage))
+
+	// 工具调用摘要（如有）
+	if len(data.ToolCalls) > 0 {
+		entry.WriteString(fmt.Sprintf("**Tools:** (%d calls)\n", len(data.ToolCalls)))
+		for _, tc := range data.ToolCalls {
+			entry.WriteString(fmt.Sprintf("- `%s`\n", tc.Command))
+		}
+		entry.WriteString("\n")
+	}
+
+	// 助手回复
+	if len(data.AssistantMessages) > 0 {
+		combined := strings.Join(data.AssistantMessages, "\n")
+		// 截断过长的回复，避免 session 文件膨胀
+		if len(combined) > 2000 {
+			combined = combined[:2000] + "\n...(truncated)"
+		}
+		entry.WriteString(fmt.Sprintf("**Assistant:** %s\n", combined))
+	}
+
+	entry.WriteString("\n---\n\n")
+
+	// 读取已有内容
+	existing := ""
+	if f, err := a.v.Open(ctx, sessPath); err == nil {
+		raw, readErr := io.ReadAll(f)
+		f.Close()
+		if readErr == nil {
+			existing = string(raw)
+		}
+	}
+
+	// 拼接：如果是新文件，加标题头
+	var newContent string
+	if existing == "" {
+		newContent = fmt.Sprintf("# Sessions %s\n\n%s", dateStr, entry.String())
+	} else {
+		newContent = existing + entry.String()
+	}
+
+	if err := a.v.Write(ctx, sessPath, strings.NewReader(newContent)); err != nil {
+		slog.Warn("Failed to save session log", "agent", a.Name, "path", sessPath, "error", err)
+	} else {
+		slog.Debug("Session log saved", "agent", a.Name, "path", sessPath, "user_len", len(data.UserMessage))
+	}
 }
 
 // SwitchModel 切换模型

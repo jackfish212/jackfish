@@ -40,20 +40,28 @@ func checkDuplicateAgentNames(cfg *config.Config) error {
 func ensureAgentHomeDir(agentName, homeDir string) error {
 	slog.Debug("Ensuring agent home directory", "agent", agentName, "path", homeDir)
 	memoryDir := filepath.Join(homeDir, "memory")
+	dailyDir := filepath.Join(memoryDir, "daily")
+	topicsDir := filepath.Join(memoryDir, "topics")
+	sessionsDir := filepath.Join(memoryDir, "sessions")
 
-	// 创建 home 目录
-	if err := os.MkdirAll(homeDir, 0755); err != nil {
-		slog.Error("Failed to create home directory", "path", homeDir, "error", err)
-		return fmt.Errorf("failed to create home directory: %w", err)
+	// 创建 home 目录及 memory 子目录
+	for _, dir := range []string{homeDir, memoryDir, dailyDir, topicsDir, sessionsDir} {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			slog.Error("Failed to create directory", "path", dir, "error", err)
+			return fmt.Errorf("failed to create directory %s: %w", dir, err)
+		}
 	}
-	slog.Debug("Created home directory", "path", homeDir)
+	slog.Debug("Created home directory structure", "path", homeDir)
 
-	// 创建 memory 目录
-	if err := os.MkdirAll(memoryDir, 0755); err != nil {
-		slog.Error("Failed to create memory directory", "path", memoryDir, "error", err)
-		return fmt.Errorf("failed to create memory directory: %w", err)
+	// 创建 facts.json（结构化事实存储）
+	factsPath := filepath.Join(memoryDir, "facts.json")
+	if _, err := os.Stat(factsPath); os.IsNotExist(err) {
+		slog.Debug("Creating default facts.json", "path", factsPath)
+		if err := os.WriteFile(factsPath, []byte("{}\n"), 0644); err != nil {
+			slog.Error("Failed to create facts.json", "path", factsPath, "error", err)
+			return fmt.Errorf("failed to create facts.json: %w", err)
+		}
 	}
-	slog.Debug("Created memory directory", "path", memoryDir)
 
 	// 如果 AGENT.md 不存在，创建它
 	agentMDPath := filepath.Join(memoryDir, "AGENT.md")
@@ -74,6 +82,61 @@ func ensureAgentHomeDir(agentName, homeDir string) error {
 
 - 遵守用户指令
 - 提供准确信息
+
+## Memory System
+
+你每次会话都是全新的。以下是你的记忆系统，请在会话开始时主动加载记忆。
+
+### 会话启动流程
+1. `+"`memo session`"+` — 读取今日对话历史（核心上下文）
+2. `+"`memo today`"+` — 读取今日手动记录
+3. `+"`memo facts`"+` — 查看结构化事实
+4. 如果需要更多上下文：`+"`memo session recent 3`"+`
+5. 如果是主会话：`+"`read ~/MEMORY.md`"+` — 加载长期记忆
+
+### 快捷命令
+
+| 命令 | 用途 |
+|------|------|
+| `+"`memo add \"...\"`"+` | 记录到今日日志 |
+| `+"`memo add --topic NAME \"...\"`"+` | 记录到主题文件 |
+| `+"`memo set KEY VALUE`"+` | 存储结构化事实 |
+| `+"`memo get KEY`"+` | 查询事实 |
+| `+"`memo search QUERY`"+` | 搜索所有记忆 |
+| `+"`memo today`"+` | 读今日日志 |
+| `+"`memo recent [N]`"+` | 读最近 N 天 |
+| `+"`memo topic NAME`"+` | 读主题文件 |
+| `+"`memo facts`"+` | 列出所有事实 |
+| `+"`memo topics`"+` | 列出所有主题 |
+| `+"`memo session`"+` | 读今日对话记录 |
+| `+"`memo session YYYY-MM-DD`"+` | 读指定日期的对话 |
+| `+"`memo session recent [N]`"+` | 读最近 N 天的对话 |
+| `+"`memo sessions`"+` | 列出所有对话日期 |
+| `+"`memo summary`"+` | 记忆概览 |
+
+### 文件结构
+- `+"`~/memory/daily/YYYY-MM-DD.md`"+` — 每日日志
+- `+"`~/memory/sessions/YYYY-MM-DD.md`"+` — 对话历史（自动记录）
+- `+"`~/memory/topics/*.md`"+` — 按主题组织的知识
+- `+"`~/memory/facts.json`"+` — 结构化事实（快速 KV 查询）
+- `+"`~/MEMORY.md`"+` — 长期策展记忆
+
+### 对话历史
+每次对话会自动保存到 sessions 文件。你可以通过 `+"`memo session`"+` 回顾之前的对话。
+这是你理解上下文的核心来源——因为你是无状态的，sessions 就是你的"短期记忆"。
+
+### 会话启动建议流程
+1. `+"`memo session`"+` — 看今日已有的对话（最重要）
+2. `+"`memo today`"+` — 看今日手动记录
+3. `+"`memo facts`"+` — 看结构化事实
+4. 如果需要更多上下文：`+"`memo session recent 3`"+`
+
+### 记忆原则
+- 重要事件 → `+"`memo add \"...\"`"+`
+- 结构化信息（偏好、常量）→ `+"`memo set key value`"+`
+- 对话自动记录，无需手动保存
+- 定期将 daily 和 sessions 中的洞察提炼到 `+"`~/MEMORY.md`"+` 和 topics
+- 记忆写到文件里，不要只在脑中记。文件比记忆持久。
 `, agentName)
 		if err := os.WriteFile(agentMDPath, []byte(agentMD), 0644); err != nil {
 			slog.Error("Failed to create AGENT.md", "path", agentMDPath, "error", err)

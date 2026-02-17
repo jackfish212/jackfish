@@ -67,7 +67,12 @@ func (s *Shell) executeSingleStream(ctx context.Context, cmdLine string, stdin i
 		return rc, nil
 	}
 
-	ctx = WithEnv(ctx, map[string]string{"PWD": s.Env.Get("PWD"), "PATH": s.Env.Get("PATH")})
+	ctx = WithEnv(ctx, map[string]string{
+		"PWD":  s.Env.Get("PWD"),
+		"PATH": s.Env.Get("PATH"),
+		"USER": s.Env.Get("USER"),
+		"HOME": s.Env.Get("HOME"),
+	})
 	rc, execErr := s.vos.Exec(ctx, path, cmdArgs, stdin)
 	if execErr != nil {
 		return nil, &ExecResult{Output: fmt.Sprintf("%s: %v\n", cmd, execErr), Code: 1}
@@ -150,7 +155,12 @@ func (s *Shell) executeSingle(ctx context.Context, cmdLine string, stdin io.Read
 		return &ExecResult{Output: output}
 	}
 
-	ctx = WithEnv(ctx, map[string]string{"PWD": s.Env.Get("PWD"), "PATH": s.Env.Get("PATH")})
+	ctx = WithEnv(ctx, map[string]string{
+		"PWD":  s.Env.Get("PWD"),
+		"PATH": s.Env.Get("PATH"),
+		"USER": s.Env.Get("USER"),
+		"HOME": s.Env.Get("HOME"),
+	})
 	rc, execErr := s.vos.Exec(ctx, path, cmdArgs, stdin)
 	if execErr != nil {
 		errMsg := fmt.Sprintf("%s: %v\n", cmd, execErr)

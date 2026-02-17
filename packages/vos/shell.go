@@ -56,6 +56,8 @@ func NewShell(v *VirtualOS, user string) *Shell {
 	} else {
 		env.Set("HOME", "/home/" + user)
 	}
+	// Set initial working directory to home directory
+	env.Set("PWD", env.Get("HOME"))
 	// Append ~/.bin to PATH
 	home := env.Get("HOME")
 	env.Set("PATH", env.Get("PATH")+":"+home+"/.bin")

@@ -75,6 +75,10 @@ func RegisterBuiltins(v *vos.VirtualOS, mountPath string) error {
 		Description: "Print system information",
 		Usage:       "uname [-a|-s|-n|-r|-v|-m]",
 	})
+	fs.RegisterExecFunc("memo", builtinMemo(v), mounts.FuncMeta{
+		Description: "Agent memory management (daily logs, topics, facts, search)",
+		Usage:       "memo <add|today|recent|topic|topics|set|get|facts|search|summary> [args...]",
+	})
 
 	return v.Mount(mountPath, fs)
 }
