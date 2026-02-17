@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"time"
 
 	lark "github.com/larksuite/oapi-sdk-go/v3"
 	larkdispatcher "github.com/larksuite/oapi-sdk-go/v3/event/dispatcher"
@@ -13,6 +14,12 @@ import (
 	larkws "github.com/larksuite/oapi-sdk-go/v3/ws"
 	"github.com/larksuite/oapi-sdk-go/v3/service/contact/v3"
 )
+
+// 消息去重缓存过期时间（5分钟）
+const messageDedupeExpiry = 5 * time.Minute
+
+// 缓存清理间隔（1分钟）
+const cacheCleanupInterval = 1 * time.Minute
 
 // 飞书消息类型常量
 const (
@@ -48,6 +55,11 @@ type FeishuClient struct {
 
 	// 消息处理
 	handler MessageHandler
+
+	// 消息去重缓存
+	processedMu    sync.RWMutex
+	processedCache map[string]time.Time // message_id -> 处理时间
+	cleanupTicker  *time.Ticker
 }
 
 // MessageHandler 消息处理器函数类型
@@ -105,6 +117,7 @@ func NewFeishuClient(appID, appSecret, verificationToken, encryptKey string) (*F
 		appSecret:         appSecret,
 		verificationToken: verificationToken,
 		encryptKey:        encryptKey,
+		processedCache:    make(map[string]time.Time),
 	}, nil
 }
 
@@ -314,6 +327,20 @@ func (c *FeishuClient) Start(ctx context.Context) error {
 	c.running = true
 	slog.Info("Feishu WebSocket client started", "app_id", c.appID)
 
+	// 启动消息去重缓存清理 goroutine
+	c.cleanupTicker = time.NewTicker(cacheCleanupInterval)
+	go func() {
+		for {
+			select {
+			case <-runCtx.Done():
+				c.cleanupProcessedCache()
+				return
+			case <-c.cleanupTicker.C:
+				c.cleanupProcessedCache()
+			}
+		}
+	}()
+
 	// 启动 WebSocket
 	go func() {
 		slog.Debug("Feishu WebSocket goroutine starting", "app_id", c.appID)
@@ -339,6 +366,12 @@ func (c *FeishuClient) Stop() error {
 		c.cancel = nil
 	}
 
+	// 停止缓存清理
+	if c.cleanupTicker != nil {
+		c.cleanupTicker.Stop()
+		c.cleanupTicker = nil
+	}
+
 	c.running = false
 	c.wsClient = nil
 	slog.Info("Feishu WebSocket client stopped")
@@ -355,6 +388,13 @@ func (c *FeishuClient) handleMessageReceive(_ context.Context, event *larkim.P2M
 
 	message := event.Event.Message
 	sender := event.Event.Sender
+
+	// 消息去重检查
+	messageID := stringValue(message.MessageId)
+	if messageID != "" && c.isMessageProcessed(messageID) {
+		slog.Debug("Feishu duplicate message ignored", "message_id", messageID)
+		return nil
+	}
 
 	chatID := stringValue(message.ChatId)
 	if chatID == "" {
@@ -425,6 +465,11 @@ func (c *FeishuClient) handleMessageReceive(_ context.Context, event *larkim.P2M
 		handler(inboundMsg)
 	}
 
+	// 标记消息已处理
+	if messageID != "" {
+		c.markMessageProcessed(messageID)
+	}
+
 	return nil
 }
 
@@ -433,6 +478,42 @@ func (c *FeishuClient) IsRunning() bool {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.running
+}
+
+// isMessageProcessed 检查消息是否已处理过
+func (c *FeishuClient) isMessageProcessed(messageID string) bool {
+	c.processedMu.RLock()
+	defer c.processedMu.RUnlock()
+	_, exists := c.processedCache[messageID]
+	return exists
+}
+
+// markMessageProcessed 标记消息已处理
+func (c *FeishuClient) markMessageProcessed(messageID string) {
+	c.processedMu.Lock()
+	defer c.processedMu.Unlock()
+	c.processedCache[messageID] = time.Now()
+}
+
+// cleanupProcessedCache 清理过期的消息缓存
+func (c *FeishuClient) cleanupProcessedCache() {
+	c.processedMu.Lock()
+	defer c.processedMu.Unlock()
+
+	now := time.Now()
+	expired := messageDedupeExpiry
+	cleaned := 0
+
+	for id, t := range c.processedCache {
+		if now.Sub(t) > expired {
+			delete(c.processedCache, id)
+			cleaned++
+		}
+	}
+
+	if cleaned > 0 {
+		slog.Debug("Feishu cleaned up processed message cache", "count", cleaned, "remaining", len(c.processedCache))
+	}
 }
 
 // 辅助函数
