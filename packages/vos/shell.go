@@ -15,9 +15,14 @@ type ShellEnv struct {
 	data map[string]string
 }
 
-// NewShellEnv creates a new ShellEnv with default PATH and CWD.
+// NewShellEnv creates a new ShellEnv with default PATH, PWD, USER, and HOME.
 func NewShellEnv() *ShellEnv {
-	return &ShellEnv{data: map[string]string{"PATH": "/bin", "PWD": "/"}}
+	return &ShellEnv{data: map[string]string{
+		"PATH": "/bin",
+		"PWD":  "/",
+		"USER": "root",
+		"HOME": "/",
+	}}
 }
 
 // Get returns the value of an environment variable.
@@ -47,10 +52,11 @@ func (e *ShellEnv) All() map[string]string {
 //
 // Shell builtins (affect shell state only):
 //
-//	cd [path]   — change working directory
-//	pwd         — print working directory
-//	echo [args] — print arguments (supports $VAR and ${VAR} expansion)
-//	env         — print all environment variables
+//	cd [path]    — change working directory
+//	pwd          — print working directory
+//	echo [args]  — print arguments (supports $VAR and ${VAR} expansion)
+//	env          — print all environment variables
+//	history      — show command history (supports -c, -d N, -n)
 //
 // Environment variables: $VAR and ${VAR} are expanded before parsing.
 // Undefined variables expand to empty string.
@@ -66,15 +72,29 @@ func (e *ShellEnv) All() map[string]string {
 //
 //	read /tmp/data.txt | /bin/tool process
 type Shell struct {
-	vos *VirtualOS
-	Env *ShellEnv
+	vos         *VirtualOS
+	Env         *ShellEnv
+	history     []string
+	savedOffset int // tracks how many history entries have been saved to file
 }
 
 // NewShell creates a Shell bound to a VOS instance, starting at "/".
 // Default PATH is "/bin". Call builtins.RegisterBuiltins(v, "/bin") before
 // using standard commands like ls, read, write, etc.
-func NewShell(v *VirtualOS) *Shell {
-	return &Shell{vos: v, Env: NewShellEnv()}
+// The user parameter is used to set USER and HOME environment variables.
+func NewShell(v *VirtualOS, user string) *Shell {
+	env := NewShellEnv()
+	env.Set("USER", user)
+	// root user has HOME at /root, others at /home/{user}
+	if user == "root" {
+		env.Set("HOME", "/root")
+	} else {
+		env.Set("HOME", "/home/"+user)
+	}
+	sh := &Shell{vos: v, Env: env, history: []string{}}
+	// Load history from ~/.bash_history
+	sh.loadHistory()
+	return sh
 }
 
 // Cwd returns the current working directory (for tests and introspection).
@@ -130,6 +150,9 @@ func (s *Shell) Execute(ctx context.Context, cmdLine string) *ExecResult {
 	if cmdLine == "" {
 		return &ExecResult{}
 	}
+
+	// Add to history (skip empty lines and pure whitespace)
+	s.addToHistory(cmdLine)
 
 	// Handle command groups { cmd1; cmd2 }
 	if strings.HasPrefix(cmdLine, "{") && strings.Contains(cmdLine, "}") {
@@ -199,6 +222,10 @@ func (s *Shell) executeSingleStream(ctx context.Context, cmdLine string, stdin i
 	cmdLine = s.expandEnvVars(cmdLine)
 
 	args := tokenize(cmdLine)
+	// Expand tilde for each argument
+	for i := range args {
+		args[i] = s.expandTilde(args[i])
+	}
 	if len(args) == 0 {
 		return nil, &ExecResult{}
 	}
@@ -217,6 +244,9 @@ func (s *Shell) executeSingleStream(ctx context.Context, cmdLine string, stdin i
 	case "env":
 		result := s.cmdEnv()
 		return io.NopCloser(strings.NewReader(result.Output)), nil
+	case "history":
+		result := s.cmdHistory(cmdArgs)
+		return io.NopCloser(strings.NewReader(result.Output)), nil
 	}
 
 	path, err := s.resolveCommand(ctx, cmd)
@@ -230,7 +260,12 @@ func (s *Shell) executeSingleStream(ctx context.Context, cmdLine string, stdin i
 		if lsErr != nil {
 			return nil, &ExecResult{Output: lsErr.Error() + "\n", Code: 1}
 		}
-		ctx = WithEnv(ctx, map[string]string{"PWD": s.Env.Get("PWD"), "PATH": s.Env.Get("PATH")})
+		ctx = WithEnv(ctx, map[string]string{
+			"PWD":  s.Env.Get("PWD"),
+			"PATH": s.Env.Get("PATH"),
+			"USER": s.Env.Get("USER"),
+			"HOME": s.Env.Get("HOME"),
+		})
 		rc, execErr := s.vos.Exec(ctx, lsPath, []string{path}, nil)
 		if execErr != nil {
 			return nil, &ExecResult{Output: fmt.Sprintf("ls: %v\n", execErr), Code: 1}
@@ -253,6 +288,10 @@ func (s *Shell) executeSingle(ctx context.Context, cmdLine string, stdin io.Read
 	cmdLine = s.expandEnvVars(cmdLine)
 
 	args := tokenize(cmdLine)
+	// Expand tilde for each argument (tokenize splits ~ as separate token)
+	for i := range args {
+		args[i] = s.expandTilde(args[i])
+	}
 	if len(args) == 0 {
 		return &ExecResult{}
 	}
@@ -269,6 +308,8 @@ func (s *Shell) executeSingle(ctx context.Context, cmdLine string, stdin io.Read
 		return s.cmdEcho(cmdArgs)
 	case "env":
 		return s.cmdEnv()
+	case "history":
+		return s.cmdHistory(cmdArgs)
 	}
 
 	path, err := s.resolveCommand(ctx, cmd)
@@ -282,7 +323,12 @@ func (s *Shell) executeSingle(ctx context.Context, cmdLine string, stdin io.Read
 		if lsErr != nil {
 			return &ExecResult{Output: lsErr.Error() + "\n", Code: 1}
 		}
-		ctx = WithEnv(ctx, map[string]string{"PWD": s.Env.Get("PWD"), "PATH": s.Env.Get("PATH")})
+		ctx = WithEnv(ctx, map[string]string{
+			"PWD":  s.Env.Get("PWD"),
+			"PATH": s.Env.Get("PATH"),
+			"USER": s.Env.Get("USER"),
+			"HOME": s.Env.Get("HOME"),
+		})
 		rc, execErr := s.vos.Exec(ctx, lsPath, []string{path}, nil)
 		if execErr != nil {
 			return &ExecResult{Output: fmt.Sprintf("ls: %v\n", execErr), Code: 1}
@@ -373,6 +419,57 @@ func (s *Shell) cmdEnv() *ExecResult {
 	return &ExecResult{Output: buf.String()}
 }
 
+// cmdHistory displays or manipulates the command history.
+//   - history         : show all history with line numbers
+//   - history -c      : clear the history
+//   - history -d N    : delete history entry at offset N
+//   - history -a      : append history to file (no-op, always saved)
+//   - history -n      : reload history from file
+func (s *Shell) cmdHistory(args []string) *ExecResult {
+	if len(args) == 0 {
+		// Show history with line numbers (1-indexed)
+		var buf strings.Builder
+		for i, cmd := range s.history {
+			fmt.Fprintf(&buf, "%d %s\n", i+1, cmd)
+		}
+		return &ExecResult{Output: buf.String()}
+	}
+
+	// Handle options
+	switch args[0] {
+	case "-c":
+		// Clear history
+		s.history = nil
+		return &ExecResult{}
+	case "-d":
+		// Delete entry at offset
+		if len(args) < 2 {
+			return &ExecResult{Output: "history: -d requires an offset argument\n", Code: 1}
+		}
+		var offset int
+		if _, err := fmt.Sscanf(args[1], "%d", &offset); err != nil {
+			return &ExecResult{Output: "history: invalid offset\n", Code: 1}
+		}
+		// Convert to 0-indexed
+		idx := offset - 1
+		if idx < 0 || idx >= len(s.history) {
+			return &ExecResult{Output: "history: offset out of range\n", Code: 1}
+		}
+		s.history = append(s.history[:idx], s.history[idx+1:]...)
+		return &ExecResult{}
+	case "-a":
+		// Append current session to history file (already done automatically)
+		return &ExecResult{}
+	case "-n":
+		// Reload history from file
+		s.history = nil
+		s.loadHistory()
+		return &ExecResult{}
+	default:
+		return &ExecResult{Output: "history: unknown option: " + args[0] + "\n", Code: 1}
+	}
+}
+
 // expandEnvVars replaces $VAR and ${VAR} with their values from ShellEnv.
 func (s *Shell) expandEnvVars(cmdLine string) string {
 	var result strings.Builder
@@ -420,6 +517,39 @@ func (s *Shell) expandEnvVars(cmdLine string) string {
 
 func isAlnumOrUnderscore(ch byte) bool {
 	return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_'
+}
+
+// expandTilde expands ~ to the user's home directory.
+// It must be called after expandEnvVars since ~ can be part of a larger path.
+func (s *Shell) expandTilde(path string) string {
+	// Only expand ~ at the beginning of a path (not inside URLs or other patterns)
+	if len(path) == 0 || path[0] != '~' {
+		return path
+	}
+
+	// ~ or ~/path -> expand to HOME
+	if len(path) == 1 || path[1] == '/' {
+		home := s.Env.Get("HOME")
+		if home == "" {
+			return path
+		}
+		if len(path) == 1 {
+			return home
+		}
+		// ~/path -> HOME/path
+		return home + path[1:]
+	}
+
+	return path
+}
+
+// expandPath expands both environment variables and tilde in a path.
+// This should be used for arguments that need full path expansion.
+func (s *Shell) expandPath(path string) string {
+	// First expand environment variables
+	path = s.expandEnvVars(path)
+	// Then expand tilde
+	return s.expandTilde(path)
 }
 
 // -----------------------------------------------------------------------
@@ -746,4 +876,113 @@ func tokenize(s string) []string {
 		tokens = append(tokens, current.String())
 	}
 	return tokens
+}
+
+// -----------------------------------------------------------------------
+// History support
+// -----------------------------------------------------------------------
+
+// getHistoryFilePath returns the path to the history file in VOS (~/.bash_history).
+func (s *Shell) getHistoryFilePath() string {
+	home := s.Env.Get("HOME")
+	if home == "" {
+		home = "/"
+	}
+	return home + "/.bash_history"
+}
+
+// loadHistory loads command history from the history file in VOS.
+// It limits history to the last MaxHistorySize entries.
+const MaxHistorySize = 1000
+
+func (s *Shell) loadHistory() {
+	ctx := context.Background()
+	histFile := s.getHistoryFilePath()
+
+	rc, err := s.vos.Open(ctx, histFile)
+	if err != nil {
+		// File doesn't exist or can't be read, start with empty history
+		return
+	}
+	defer rc.Close()
+
+	data, err := io.ReadAll(rc)
+	if err != nil {
+		return
+	}
+
+	lines := strings.Split(string(data), "\n")
+	// Only keep the last MaxHistorySize entries
+	start := 0
+	if len(lines) > MaxHistorySize {
+		start = len(lines) - MaxHistorySize
+	}
+	for i := start; i < len(lines); i++ {
+		line := strings.TrimRight(lines[i], "\r")
+		if line != "" {
+			s.history = append(s.history, line)
+		}
+	}
+	// Mark all loaded entries as saved
+	s.savedOffset = len(s.history)
+}
+
+// saveHistory appends only new history entries to the history file in VOS.
+// It tracks savedOffset to avoid duplicates.
+func (s *Shell) saveHistory() {
+	if len(s.history) <= s.savedOffset {
+		return
+	}
+	ctx := context.Background()
+	histFile := s.getHistoryFilePath()
+	newCommands := s.history[s.savedOffset:]
+	content := strings.Join(newCommands, "\n") + "\n"
+
+	// Read existing content first
+	existing := ""
+	rc, err := s.vos.Open(ctx, histFile)
+	if err == nil {
+		data, _ := io.ReadAll(rc)
+		rc.Close()
+		existing = string(data)
+	}
+
+	// Write combined content
+	if err := s.vos.Write(ctx, histFile, strings.NewReader(existing+content)); err != nil {
+		// Silently fail - history saving is not critical
+		return
+	}
+	s.savedOffset = len(s.history)
+}
+
+// addToHistory adds a command to the history list and saves it.
+func (s *Shell) addToHistory(cmd string) {
+	// Skip empty commands
+	if strings.TrimSpace(cmd) == "" {
+		return
+	}
+	// Skip duplicate of the last command
+	if len(s.history) > 0 && s.history[len(s.history)-1] == cmd {
+		return
+	}
+	s.history = append(s.history, cmd)
+	// Save to file
+	s.saveHistory()
+}
+
+// History returns a copy of the command history.
+func (s *Shell) History() []string {
+	cp := make([]string, len(s.history))
+	copy(cp, s.history)
+	return cp
+}
+
+// ClearHistory clears the command history.
+func (s *Shell) ClearHistory() {
+	s.history = nil
+}
+
+// HistorySize returns the number of commands in history.
+func (s *Shell) HistorySize() int {
+	return len(s.history)
 }

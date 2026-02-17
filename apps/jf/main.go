@@ -95,13 +95,15 @@ func main() {
 
 	// 获取默认用户目录（用于设置 Shell 工作目录）
 	vosHomePath := ""
+	user := ""
 	agents := agentMgr.ListAgents()
 	if len(agents) > 0 {
-		vosHomePath = "/home/" + agents[0].Name
+		user = agents[0].Name
+		vosHomePath = "/home/" + user
 	}
 
 	// 创建 Shell 命令封装
-	shellCmds := NewShellCommands(v, vosHomePath, agentMgr, providerMgr, cfg)
+	shellCmds := NewShellCommands(v, user, vosHomePath, agentMgr, providerMgr, cfg)
 
 	// 为每个飞书客户端设置消息处理器并启动监听
 	// 交互模式只使用第一个客户端

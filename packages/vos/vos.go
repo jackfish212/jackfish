@@ -262,8 +262,9 @@ func (v *VirtualOS) Search(ctx context.Context, query string, opts SearchOpts) (
 }
 
 // Shell creates a new Shell bound to this VOS, starting at "/".
-func (v *VirtualOS) Shell() *Shell {
-	return NewShell(v)
+// The user parameter is used to set USER and HOME environment variables.
+func (v *VirtualOS) Shell(user string) *Shell {
+	return NewShell(v, user)
 }
 
 // ---------------------------------------------------------------------------

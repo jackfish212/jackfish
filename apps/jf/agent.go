@@ -29,7 +29,7 @@ type Agent struct {
 
 // NewAgent 创建新的 Agent
 func NewAgent(v *vos.VirtualOS, name string, provider string, model string, systemPrompt string, maxTurns int, llmClient llm.Client) *Agent {
-	shell := v.Shell()
+	shell := v.Shell(name)
 	shell.Env.Set("PATH", "/bin:/tools")
 
 	// 默认值为 20

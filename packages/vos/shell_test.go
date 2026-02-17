@@ -121,7 +121,7 @@ func baseNameMock(p string) string {
 // 用户故事：用户想要在虚拟文件系统中创建一个命令行界面，用来执行各种文件操作。
 func TestNewShell(t *testing.T) {
 	v := New()
-	s := NewShell(v)
+	s := NewShell(v, "root")
 	if s == nil {
 		t.Fatal("NewShell returned nil")
 	}
@@ -154,7 +154,7 @@ func TestShellCd(t *testing.T) {
 	mem := newMockMemFS(PermRW)
 	v.Mount("/mem", mem)
 
-	s := NewShell(v)
+	s := NewShell(v, "root")
 
 	t.Run("用户想要切换到已挂载的目录", func(t *testing.T) {
 		result := s.Execute(ctx, "cd /mem")
@@ -183,7 +183,7 @@ func TestShellCd(t *testing.T) {
 func TestShellEcho(t *testing.T) {
 	ctx := context.Background()
 	v := New()
-	s := NewShell(v)
+	s := NewShell(v, "root")
 
 	t.Run("用户想要输出简单文本", func(t *testing.T) {
 		result := s.Execute(ctx, "echo hello world")
@@ -228,6 +228,58 @@ func TestShellEcho(t *testing.T) {
 			t.Errorf("output = %q, want %q", result.Output, "$\n")
 		}
 	})
+
+	t.Run("默认环境变量 USER 和 HOME 应该可用", func(t *testing.T) {
+		result := s.Execute(ctx, "echo user=$USER home=$HOME")
+		if result.Output != "user=root home=/root\n" {
+			t.Errorf("output = %q, want %q", result.Output, "user=root home=/root\n")
+		}
+	})
+}
+
+// TestShellTildeExpand 验证 ~ 展开功能。
+// 用户故事：用户想要使用 ~ 快速访问主目录。
+func TestShellTildeExpand(t *testing.T) {
+	ctx := context.Background()
+	v := New()
+	s := NewShell(v, "root")
+
+	t.Run("~ 应该展开为 HOME", func(t *testing.T) {
+		result := s.Execute(ctx, "echo ~")
+		if result.Output != "/root\n" {
+			t.Errorf("output = %q, want %q", result.Output, "/root\n")
+		}
+	})
+
+	t.Run("~/path 应该展开为 HOME/path", func(t *testing.T) {
+		result := s.Execute(ctx, "echo ~/foo/bar")
+		if result.Output != "/root/foo/bar\n" {
+			t.Errorf("output = %q, want %q", result.Output, "/root/foo/bar\n")
+		}
+	})
+
+	t.Run("~ 在其他路径中不应展开", func(t *testing.T) {
+		result := s.Execute(ctx, "echo /home/~")
+		if result.Output != "/home/~\n" {
+			t.Errorf("output = %q, want %q", result.Output, "/home/~\n")
+		}
+	})
+
+	t.Run("cd ~ 应该切换到 HOME 目录", func(t *testing.T) {
+		s.Execute(ctx, "cd /tmp")
+		s.Execute(ctx, "cd ~")
+		if s.Cwd() != "/root" {
+			t.Errorf("cwd = %q, want %q", s.Cwd(), "/root")
+		}
+	})
+
+	t.Run("cd ~/path 应该切换到 HOME/path", func(t *testing.T) {
+		s.Execute(ctx, "cd ~")
+		s.Execute(ctx, "cd ~/foo")
+		if s.Cwd() != "/root/foo" {
+			t.Errorf("cwd = %q, want %q", s.Cwd(), "/root/foo")
+		}
+	})
 }
 
 // TestShellWrite 验证用户创建和写入文件的场景。
@@ -246,7 +298,7 @@ func TestShellPipe(t *testing.T) {
 // 用户故事：用户可能使用绝对路径、相对路径或特殊符号（如.或..）来访问文件，系统应该正确解析。
 func TestShellAbsPath(t *testing.T) {
 	v := New()
-	s := NewShell(v)
+	s := NewShell(v, "root")
 
 	tests := []struct {
 		name      string
@@ -351,7 +403,7 @@ func TestSplitPipe(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			v := New()
-			s := NewShell(v)
+			s := NewShell(v, "root")
 			// Verify command doesn't panic
 			s.Execute(context.Background(), tt.input)
 			// Can't test splitPipe directly since it's unexported
@@ -405,7 +457,7 @@ func TestTokenize(t *testing.T) {
 			v := New()
 			mem := newMockMemFS(PermRW)
 			v.Mount("/mem", mem)
-			s := NewShell(v)
+			s := NewShell(v, "root")
 			// Verify it doesn't panic (may get "command not found" without builtins)
 			s.Execute(context.Background(), tt.input)
 		})

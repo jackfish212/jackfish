@@ -396,7 +396,7 @@ func TestVirtualOSSearch(t *testing.T) {
 // 用户故事：用户想要为虚拟操作系统创建一个Shell接口，用来执行命令行操作。
 func TestVirtualOSShell(t *testing.T) {
 	v := New()
-	s := v.Shell()
+	s := v.Shell("root")
 	if s == nil {
 		t.Fatal("Shell returned nil")
 	}

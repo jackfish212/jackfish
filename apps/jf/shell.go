@@ -22,6 +22,7 @@ func getConfigDir() string {
 // ShellCommands 定义 VOS Shell 命令封装
 type ShellCommands struct {
 	v           *vos.VirtualOS
+	user        string
 	agentMgr    *AgentManager
 	providerMgr *ProviderManager
 	cfg         *config.Config
@@ -29,10 +30,12 @@ type ShellCommands struct {
 }
 
 // NewShellCommands 创建 Shell 命令封装
+// user 参数指定当前用户名，用于设置 USER 和 HOME 环境变量
 // vosHomePath 是 VOS 中的用户 home 路径（如 /home/main），用于设置初始工作目录
-func NewShellCommands(v *vos.VirtualOS, vosHomePath string, agentMgr *AgentManager, providerMgr *ProviderManager, cfg *config.Config) *ShellCommands {
+func NewShellCommands(v *vos.VirtualOS, user string, vosHomePath string, agentMgr *AgentManager, providerMgr *ProviderManager, cfg *config.Config) *ShellCommands {
 	sc := &ShellCommands{
 		v:           v,
+		user:        user,
 		agentMgr:    agentMgr,
 		providerMgr: providerMgr,
 		cfg:         cfg,
@@ -44,7 +47,7 @@ func NewShellCommands(v *vos.VirtualOS, vosHomePath string, agentMgr *AgentManag
 	v.Mount("/sbin", sc.sbin)
 
 	// 设置 Shell 环境
-	shell := v.Shell()
+	shell := v.Shell(user)
 	shell.Env.Set("PATH", "/bin:/sbin:/tools")
 	// 设置初始工作目录为用户 home 目录（使用 PWD，与内置命令保持一致）
 	if vosHomePath != "" {
@@ -186,7 +189,7 @@ func (sc *ShellCommands) ExecuteShellCommand(ctx context.Context, command string
 
 // executeVOSCommand 执行 VOS Shell 命令
 func (sc *ShellCommands) executeVOSCommand(ctx context.Context, command string) string {
-	shell := sc.v.Shell()
+	shell := sc.v.Shell(sc.user)
 	shell.Env.Set("PATH", "/bin:/sbin")
 	result := shell.Execute(ctx, command)
 	if result.Code != 0 {

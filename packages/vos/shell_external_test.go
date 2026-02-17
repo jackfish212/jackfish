@@ -22,7 +22,7 @@ func TestShellExecuteWithBuiltins(t *testing.T) {
 	if err := v.Mount("/mem", mem); err != nil {
 		t.Fatal(err)
 	}
-	s := v.Shell()
+	s := v.Shell("root")
 
 	t.Run("用户输入空命令，应该优雅地处理", func(t *testing.T) {
 		result := s.Execute(ctx, "")
@@ -96,7 +96,7 @@ func TestShellExecuteWithBuiltins(t *testing.T) {
 func TestShellExecuteErrorsWithBuiltins(t *testing.T) {
 	ctx := context.Background()
 	v := vos.New()
-	s := v.Shell()
+	s := v.Shell("root")
 
 	t.Run("用户忘记指定要读取的文件路径", func(t *testing.T) {
 		result := s.Execute(ctx, "read")
@@ -131,7 +131,7 @@ func TestShellWriteWithBuiltins(t *testing.T) {
 	if err := v.Mount("/mem", mem); err != nil {
 		t.Fatal(err)
 	}
-	s := v.Shell()
+	s := v.Shell("root")
 
 	result := s.Execute(ctx, "write /mem/new.txt hello world")
 	if result.Code != 0 {
@@ -157,7 +157,7 @@ func TestShellPipeWithBuiltins(t *testing.T) {
 	if err := v.Mount("/mem", mem); err != nil {
 		t.Fatal(err)
 	}
-	s := v.Shell()
+	s := v.Shell("root")
 
 	result := s.Execute(ctx, "read /mem/data.txt")
 	if result.Code != 0 {
@@ -176,7 +176,7 @@ func TestShellCdWithBuiltins(t *testing.T) {
 	if err := v.Mount("/mem", mem); err != nil {
 		t.Fatal(err)
 	}
-	s := v.Shell()
+	s := v.Shell("root")
 
 	if res := s.Execute(ctx, "cd /mem"); res.Code != 0 {
 		t.Errorf("cd: code = %d", res.Code)
@@ -204,7 +204,7 @@ func TestShellLsFormat(t *testing.T) {
 	if err := v.Mount("/mem", mem); err != nil {
 		t.Fatal(err)
 	}
-	s := v.Shell()
+	s := v.Shell("root")
 
 	// ls 只显示文件名，空格分隔，不换行
 	result := s.Execute(ctx, "ls /mem")
@@ -265,7 +265,7 @@ func TestShellLsWithFlags(t *testing.T) {
 	if err := v.Mount("/mem", mem); err != nil {
 		t.Fatal(err)
 	}
-	s := v.Shell()
+	s := v.Shell("root")
 
 	tests := []struct {
 		name      string
@@ -332,7 +332,7 @@ func TestShellRedirection(t *testing.T) {
 	if err := v.Mount("/mem", mem); err != nil {
 		t.Fatal(err)
 	}
-	s := v.Shell()
+	s := v.Shell("root")
 
 	t.Run("用户使用>将输出重定向到文件（覆盖模式）", func(t *testing.T) {
 		result := s.Execute(ctx, "read /mem/source.txt > /mem/output.txt")
@@ -415,7 +415,7 @@ func TestShellLogicalOps(t *testing.T) {
 	if err := v.Mount("/mem", mem); err != nil {
 		t.Fatal(err)
 	}
-	s := v.Shell()
+	s := v.Shell("root")
 
 	t.Run("用户使用&&连接两个命令，只有前者成功时才执行后者", func(t *testing.T) {
 		// 前者成功（echo 总是成功），后者应该执行
@@ -524,7 +524,7 @@ func TestShellCommandGroup(t *testing.T) {
 	if err := v.Mount("/mem", mem); err != nil {
 		t.Fatal(err)
 	}
-	s := v.Shell()
+	s := v.Shell("root")
 
 	t.Run("用户使用{}组合多个命令", func(t *testing.T) {
 		result := s.Execute(ctx, "{ echo first; echo second; }")
@@ -612,7 +612,7 @@ func TestShellCommandGroup(t *testing.T) {
 func TestShellWhich(t *testing.T) {
 	ctx := context.Background()
 	v := vos.New()
-	s := v.Shell()
+	s := v.Shell("root")
 
 	t.Run("用户查找内置命令ls的路径", func(t *testing.T) {
 		result := s.Execute(ctx, "which ls")
@@ -704,7 +704,7 @@ func TestShellFindWithBuiltins(t *testing.T) {
 	if err := v.Mount("/mem", mem); err != nil {
 		t.Fatal(err)
 	}
-	s := v.Shell()
+	s := v.Shell("root")
 
 	t.Run("用户想要查找所有文件", func(t *testing.T) {
 		result := s.Execute(ctx, "find /mem")
