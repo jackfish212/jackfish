@@ -20,7 +20,7 @@ import (
 	"github.com/jackfish212/jackfish/config"
 	vos "github.com/jackfish212/jackfish/vos"
 	"github.com/jackfish212/jackfish/vos/mounts"
-	_ "github.com/jackfish212/jackfish/vos/builtins"
+	_ "github.com/jackfish212/jackfish/vlinux"
 )
 
 var (
@@ -217,7 +217,10 @@ func initVOS() (*vos.VirtualOS, error) {
 	slog.Info("[Phase 1/3] 初始化 VOS...")
 	slog.Debug("Creating VOS instance with logger")
 
-	v := vos.New()
+	v, err := vos.StartVOS()
+	if err != nil {
+		return nil, fmt.Errorf("init vos: %w", err)
+	}
 
 	slog.Debug("Mounting /docs (memory filesystem)")
 	// 挂载文档目录（内存文件系统）

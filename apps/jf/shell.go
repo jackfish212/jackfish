@@ -11,18 +11,6 @@ import (
 	"github.com/jackfish212/jackfish/vos/mounts"
 )
 
-func init() {
-	// 注册 /run 初始化回调：VOS 自动挂载 /run 后写入 profile
-	vos.RegisterBuiltinFSFunc(func(v *vos.VirtualOS) error {
-		// 向 /run 写入 profile 设置 PATH
-		err := v.Write(context.Background(), "/run/profile", strings.NewReader("export PATH=/bin:/sbin:/tools\n"))
-		if err != nil {
-			log.Printf("[Warning] Failed to write /run/profile: %v", err)
-		}
-		return nil
-	})
-}
-
 // getConfigDir 获取配置目录路径，返回 data_dir 路径
 func getConfigDir() string {
 	return config.GetDataDir()

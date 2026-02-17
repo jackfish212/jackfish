@@ -7,19 +7,21 @@ import (
 	"github.com/jackfish212/jackfish/vos"
 )
 
-func TestVLinux_New(t *testing.T) {
-	vlinux, err := New()
+func TestMountRootFS(t *testing.T) {
+	v := vos.New()
+
+	memRoot, err := MountRootFS(v)
 	if err != nil {
-		t.Fatalf("New() failed: %v", err)
+		t.Fatalf("MountRootFS() failed: %v", err)
 	}
 
-	if vlinux.vos == nil {
-		t.Fatal("VirtualOS is nil")
+	if memRoot == nil {
+		t.Fatal("MemFS is nil")
 	}
 
 	// Check root directory exists
 	ctx := context.Background()
-	entries, err := vlinux.vos.List(ctx, "/", vos.ListOpts{})
+	entries, err := v.List(ctx, "/", vos.ListOpts{})
 	if err != nil {
 		t.Fatalf("List / failed: %v", err)
 	}
@@ -42,13 +44,14 @@ func TestVLinux_New(t *testing.T) {
 	}
 }
 
-func TestVLinux_Shell(t *testing.T) {
-	vlinux, err := New()
-	if err != nil {
-		t.Fatalf("New() failed: %v", err)
+func TestConfigure(t *testing.T) {
+	v := vos.New()
+
+	if err := Configure(v); err != nil {
+		t.Fatalf("Configure() failed: %v", err)
 	}
 
-	shell := vlinux.Shell("testuser")
+	shell := v.Shell("testuser")
 	if shell == nil {
 		t.Fatal("Shell is nil")
 	}
