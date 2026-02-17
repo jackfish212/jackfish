@@ -11,8 +11,8 @@ import (
 	"github.com/jackfish212/jackfish/llm"
 	"github.com/jackfish212/jackfish/llm/providers/openai"
 	vos "github.com/jackfish212/jackfish/vos"
-	// Import builtins to trigger auto-registration with vos.New()
-	_ "github.com/jackfish212/jackfish/vos/builtins"
+	// Import vlinux to trigger auto-registration with vos.New()
+	_ "github.com/jackfish212/jackfish/vlinux"
 	"github.com/jackfish212/jackfish/vos/mounts"
 )
 
@@ -41,7 +41,7 @@ func main() {
 	// 3. 设置 VOS 虚拟文件系统
 	fmt.Println("正在初始化虚拟文件系统...")
 	v := setupDemoVOS()
-	shell := v.Shell()
+	shell := v.Shell("user")
 	// PATH 包含 /bin（系统命令）和 /tools（自定义工具），便于解析 ls、greet 等
 	shell.Env.Set("PATH", "/bin:/tools")
 	ctx := context.Background()
@@ -231,8 +231,7 @@ func executeVOSShellCommand(ctx context.Context, shell *vos.Shell, command strin
 
 // setupDemoVOS 创建一个包含示例内容的 VOS 实例
 func setupDemoVOS() *vos.VirtualOS {
-	v := vos.New()
-	// Builtins are automatically registered at /bin when builtins package is imported
+	v, _ := vos.StartVOS()
 
 	// 1. 挂载文档目录（内存文件系统）
 	docs := mounts.NewMemFS(vos.PermRW)

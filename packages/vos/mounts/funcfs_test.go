@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/jackfish212/jackfish/vos"
+	"github.com/jackfish212/jackfish/vos/types"
 )
 
 // TestFuncFS_RegisterAndExecuteFunction 验证用户希望注册一个 Go 函数为 binary 并执行它。
@@ -32,7 +33,7 @@ func TestFuncFS_RegisterAndExecuteFunction(t *testing.T) {
 	})
 
 	// 用户希望这个函数出现在列表中
-	entries, err := fs.List(ctx, "", vos.ListOpts{})
+	entries, err := fs.List(ctx, "", types.ListOpts{})
 	if err != nil {
 		t.Fatalf("列出函数失败: %v", err)
 	}
@@ -133,7 +134,7 @@ func TestFuncFS_ReadBinaryForHelp(t *testing.T) {
 func TestFuncFS_RegisterMultipleFunctionsViaVOS(t *testing.T) {
 	ctx := context.Background()
 
-	v := vos.New()
+	v, _ := vos.StartVOS()
 	fs := NewFuncFS()
 
 	// 用户注册多个函数
@@ -257,24 +258,24 @@ func TestFuncFS_NonExistentFunction(t *testing.T) {
 	_, err := fs.Stat(ctx, "nonexistent")
 	if err == nil {
 		t.Error("查询不存在的函数应该返回错误")
-	} else if !strings.Contains(err.Error(), vos.ErrNotFound.Error()) {
-		t.Errorf("错误类型不正确，期望包含 %q，实际 %q", vos.ErrNotFound, err)
+	} else if !strings.Contains(err.Error(), types.ErrNotFound.Error()) {
+		t.Errorf("错误类型不正确，期望包含 %q，实际 %q", types.ErrNotFound, err)
 	}
 
 	// 用户执行不存在的函数
 	_, err = fs.Exec(ctx, "nonexistent", []string{}, nil)
 	if err == nil {
 		t.Error("执行不存在的函数应该返回错误")
-	} else if !strings.Contains(err.Error(), vos.ErrNotExecutable.Error()) {
-		t.Errorf("错误类型不正确，期望包含 %q，实际 %q", vos.ErrNotExecutable, err)
+	} else if !strings.Contains(err.Error(), types.ErrNotExecutable.Error()) {
+		t.Errorf("错误类型不正确，期望包含 %q，实际 %q", types.ErrNotExecutable, err)
 	}
 
 	// 用户读取不存在的函数
 	_, err = fs.Open(ctx, "nonexistent")
 	if err == nil {
 		t.Error("打开不存在的函数应该返回错误")
-	} else if !strings.Contains(err.Error(), vos.ErrNotFound.Error()) {
-		t.Errorf("错误类型不正确，期望包含 %q，实际 %q", vos.ErrNotFound, err)
+	} else if !strings.Contains(err.Error(), types.ErrNotFound.Error()) {
+		t.Errorf("错误类型不正确，期望包含 %q，实际 %q", types.ErrNotFound, err)
 	}
 }
 
@@ -370,7 +371,7 @@ func TestFuncFS_ListEmpty(t *testing.T) {
 	fs := NewFuncFS()
 
 	// 用户列出函数列表
-	entries, err := fs.List(ctx, "", vos.ListOpts{})
+	entries, err := fs.List(ctx, "", types.ListOpts{})
 	if err != nil {
 		t.Fatalf("列出函数失败: %v", err)
 	}

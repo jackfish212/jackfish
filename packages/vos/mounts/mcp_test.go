@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jackfish212/jackfish/vos"
+	"github.com/jackfish212/jackfish/vos/types"
 )
 
 // mockMCPClient implements MCPClient for testing.
@@ -85,13 +85,13 @@ func TestMCPToolProviderStat(t *testing.T) {
 		userStory  string
 		path       string
 		wantErr    error
-		checkEntry func(*testing.T, *vos.Entry)
+		checkEntry func(*testing.T, *types.Entry)
 	}{
 		{
 			name:      "查看根目录信息",
 			userStory: "用户想要查看工具提供者的根目录信息",
 			path:      "",
-			checkEntry: func(t *testing.T, e *vos.Entry) {
+			checkEntry: func(t *testing.T, e *types.Entry) {
 				if !e.IsDir {
 					t.Error("root should be a dir")
 				}
@@ -101,7 +101,7 @@ func TestMCPToolProviderStat(t *testing.T) {
 			name:      "查看已存在的工具信息",
 			userStory: "用户想要查看某个工具的详细信息",
 			path:      "create-issue",
-			checkEntry: func(t *testing.T, e *vos.Entry) {
+			checkEntry: func(t *testing.T, e *types.Entry) {
 				if e.Meta["kind"] != "tool" {
 					t.Errorf("kind = %q, want tool", e.Meta["kind"])
 				}
@@ -111,7 +111,7 @@ func TestMCPToolProviderStat(t *testing.T) {
 			name:      "查看已存在的提示信息",
 			userStory: "用户想要查看某个提示的详细信息",
 			path:      "summarize",
-			checkEntry: func(t *testing.T, e *vos.Entry) {
+			checkEntry: func(t *testing.T, e *types.Entry) {
 				if e.Meta["kind"] != "prompt" {
 					t.Errorf("kind = %q, want prompt", e.Meta["kind"])
 				}
@@ -121,7 +121,7 @@ func TestMCPToolProviderStat(t *testing.T) {
 			name:      "查看不存在的工具或提示",
 			userStory: "用户尝试查看一个不存在的工具或提示，应该收到错误",
 			path:      "nonexistent",
-			wantErr:   vos.ErrNotFound,
+			wantErr:   types.ErrNotFound,
 		},
 	}
 
@@ -160,7 +160,7 @@ func TestMCPToolProviderList(t *testing.T) {
 	p := NewMCPToolProvider(client)
 
 	// 用户列出所有可用的工具和提示
-	entries, err := p.List(ctx, "", vos.ListOpts{})
+	entries, err := p.List(ctx, "", types.ListOpts{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -189,9 +189,9 @@ func TestMCPToolProviderListNonRoot(t *testing.T) {
 	p := NewMCPToolProvider(client)
 
 	// 用户尝试列出不存在的子目录
-	_, err := p.List(ctx, "subdir", vos.ListOpts{})
-	if err == nil || !strings.Contains(err.Error(), vos.ErrNotDir.Error()) {
-		t.Errorf("got error %v, want %v", err, vos.ErrNotDir)
+	_, err := p.List(ctx, "subdir", types.ListOpts{})
+	if err == nil || !strings.Contains(err.Error(), types.ErrNotDir.Error()) {
+		t.Errorf("got error %v, want %v", err, types.ErrNotDir)
 	}
 }
 
@@ -276,8 +276,8 @@ func TestMCPToolProviderExec(t *testing.T) {
 	t.Run("尝试执行不存在的工具", func(t *testing.T) {
 		userStory := "用户尝试执行一个不存在的工具，应该收到错误"
 		_, err := p.Exec(ctx, "nonexistent", nil, nil)
-		if err == nil || !strings.Contains(err.Error(), vos.ErrNotExecutable.Error()) {
-			t.Errorf("%s: got error %v, want %v", userStory, err, vos.ErrNotExecutable)
+		if err == nil || !strings.Contains(err.Error(), types.ErrNotExecutable.Error()) {
+			t.Errorf("%s: got error %v, want %v", userStory, err, types.ErrNotExecutable)
 		}
 	})
 }
@@ -355,7 +355,7 @@ func TestMCPToolProviderSearch(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			results, err := p.Search(ctx, tt.query, vos.SearchOpts{})
+			results, err := p.Search(ctx, tt.query, types.SearchOpts{})
 			if err != nil {
 				t.Fatalf("%s: unexpected error: %v", tt.userStory, err)
 			}
@@ -419,8 +419,8 @@ func TestMCPResourceProviderStat(t *testing.T) {
 	t.Run("查看不存在的资源", func(t *testing.T) {
 		userStory := "用户尝试查看一个不存在的资源，应该收到错误"
 		_, err := p.Stat(ctx, "nonexistent")
-		if err == nil || !strings.Contains(err.Error(), vos.ErrNotFound.Error()) {
-			t.Errorf("%s: got error %v, want %v", userStory, err, vos.ErrNotFound)
+		if err == nil || !strings.Contains(err.Error(), types.ErrNotFound.Error()) {
+			t.Errorf("%s: got error %v, want %v", userStory, err, types.ErrNotFound)
 		}
 	})
 }
@@ -438,7 +438,7 @@ func TestMCPResourceProviderList(t *testing.T) {
 	p := NewMCPResourceProvider(client)
 
 	// 用户列出所有可用的资源文件
-	entries, err := p.List(ctx, "", vos.ListOpts{})
+	entries, err := p.List(ctx, "", types.ListOpts{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -483,7 +483,7 @@ func TestMCPResourceProviderSearch(t *testing.T) {
 	p := NewMCPResourceProvider(client)
 
 	// 用户搜索包含"notes"关键词的资源
-	results, err := p.Search(ctx, "notes", vos.SearchOpts{})
+	results, err := p.Search(ctx, "notes", types.SearchOpts{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

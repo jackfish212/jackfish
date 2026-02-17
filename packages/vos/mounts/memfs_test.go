@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jackfish212/jackfish/vos"
+	"github.com/jackfish212/jackfish/vos/types"
 )
 
 // TestNewMemFS 验证用户创建内存文件系统的场景。
@@ -14,13 +14,13 @@ import (
 // 这个内存文件系统就像一个虚拟的文件夹，可以读写文件，但数据只保存在内存中。
 func TestNewMemFS(t *testing.T) {
 	// 用户创建了一个有读写权限的内存文件系统
-	fs := NewMemFS(vos.PermRW)
+	fs := NewMemFS(types.PermRW)
 	if fs == nil {
 		t.Fatal("创建内存文件系统失败")
 	}
 	// 用户希望确保这个文件系统有正确的默认权限
-	if fs.perm != vos.PermRW {
-		t.Errorf("权限设置错误，期望 %v，实际 %v", vos.PermRW, fs.perm)
+	if fs.perm != types.PermRW {
+		t.Errorf("权限设置错误，期望 %v，实际 %v", types.PermRW, fs.perm)
 	}
 	// 用户期望文件存储已被初始化
 	if fs.files == nil {
@@ -31,11 +31,11 @@ func TestNewMemFS(t *testing.T) {
 // TestMemFSAddFile 验证用户向内存系统添加文件的场景。
 // 用户故事：用户有一个文本内容需要保存，并且希望指定谁能读取这个文件。
 func TestMemFSAddFile(t *testing.T) {
-	fs := NewMemFS(vos.PermRW)
+	fs := NewMemFS(types.PermRW)
 	content := []byte("hello world")
 
 	// 用户添加一个只读文件，内容是"hello world"
-	fs.AddFile("test.txt", content, vos.PermRO)
+	fs.AddFile("test.txt", content, types.PermRO)
 
 	fs.mu.RLock()
 	defer fs.mu.RUnlock()
@@ -52,15 +52,15 @@ func TestMemFSAddFile(t *testing.T) {
 	if string(f.content) != "hello world" {
 		t.Errorf("内容不匹配，期望 %q，实际 %q", "hello world", string(f.content))
 	}
-	if f.perm != vos.PermRO {
-		t.Errorf("权限不匹配，期望 %v，实际 %v", vos.PermRO, f.perm)
+	if f.perm != types.PermRO {
+		t.Errorf("权限不匹配，期望 %v，实际 %v", types.PermRO, f.perm)
 	}
 }
 
 // TestMemFSAddDir 验证用户创建目录的场景。
 // 用户故事：用户需要在内存文件系统中创建一个文件夹，用于组织其他文件。
 func TestMemFSAddDir(t *testing.T) {
-	fs := NewMemFS(vos.PermRW)
+	fs := NewMemFS(types.PermRW)
 
 	// 用户创建一个名为"mydir"的目录
 	fs.AddDir("mydir")
@@ -82,8 +82,8 @@ func TestMemFSAddDir(t *testing.T) {
 // 用户故事：用户想要查看某个文件或目录的详细信息，比如它是文件还是文件夹、有多大、有什么权限。
 func TestMemFSStat(t *testing.T) {
 	ctx := context.Background()
-	fs := NewMemFS(vos.PermRW)
-	fs.AddFile("test.txt", []byte("content"), vos.PermRO)
+	fs := NewMemFS(types.PermRW)
+	fs.AddFile("test.txt", []byte("content"), types.PermRO)
 	fs.AddDir("mydir")
 
 	tests := []struct {
@@ -91,14 +91,14 @@ func TestMemFSStat(t *testing.T) {
 		userStory  string
 		path       string
 		wantErr    error
-		checkEntry func(*testing.T, *vos.Entry)
+		checkEntry func(*testing.T, *types.Entry)
 	}{
 		{
 			name:      "查看已存在的文件信息",
 			userStory: "用户添加了一个文件后，想要查看它的详细信息",
 			path:      "test.txt",
 			wantErr:   nil,
-			checkEntry: func(t *testing.T, e *vos.Entry) {
+			checkEntry: func(t *testing.T, e *types.Entry) {
 				if e.Name != "test.txt" {
 					t.Errorf("文件名错误，期望 test.txt，实际 %q", e.Name)
 				}
@@ -118,7 +118,7 @@ func TestMemFSStat(t *testing.T) {
 			userStory: "用户创建了一个目录后，想要查看它的信息",
 			path:      "mydir",
 			wantErr:   nil,
-			checkEntry: func(t *testing.T, e *vos.Entry) {
+			checkEntry: func(t *testing.T, e *types.Entry) {
 				if !e.IsDir {
 					t.Error("应该是目录")
 				}
@@ -129,7 +129,7 @@ func TestMemFSStat(t *testing.T) {
 			userStory: "用户查看根目录，即使没有显式创建，只要有子内容就应该能访问",
 			path:      "",
 			wantErr:   nil,
-			checkEntry: func(t *testing.T, e *vos.Entry) {
+			checkEntry: func(t *testing.T, e *types.Entry) {
 				if !e.IsDir {
 					t.Error("根目录应该是目录")
 				}
@@ -139,14 +139,14 @@ func TestMemFSStat(t *testing.T) {
 			name:      "查看不存在的文件",
 			userStory: "用户尝试查看一个不存在的文件，应该收到错误",
 			path:      "nonexistent.txt",
-			wantErr:   vos.ErrNotFound,
+			wantErr:   types.ErrNotFound,
 		},
 		{
 			name:      "带前导斜杠的路径",
 			userStory: "用户输入的路径带有前导斜杠，系统应该能正确处理",
 			path:      "/test.txt",
 			wantErr:   nil,
-			checkEntry: func(t *testing.T, e *vos.Entry) {
+			checkEntry: func(t *testing.T, e *types.Entry) {
 				if e.Name != "test.txt" {
 					t.Errorf("文件名错误，期望 test.txt，实际 %q", e.Name)
 				}
@@ -157,7 +157,7 @@ func TestMemFSStat(t *testing.T) {
 			userStory: "用户输入的路径带有尾部斜杠，系统应该能正确处理",
 			path:      "test.txt/",
 			wantErr:   nil,
-			checkEntry: func(t *testing.T, e *vos.Entry) {
+			checkEntry: func(t *testing.T, e *types.Entry) {
 				if e.Name != "test.txt" {
 					t.Errorf("文件名错误，期望 test.txt，实际 %q", e.Name)
 				}
@@ -188,11 +188,11 @@ func TestMemFSStat(t *testing.T) {
 // 用户故事：用户想要查看某个文件夹里有什么文件和子文件夹。
 func TestMemFSList(t *testing.T) {
 	ctx := context.Background()
-	fs := NewMemFS(vos.PermRW)
-	fs.AddFile("file1.txt", []byte("content1"), vos.PermRO)
-	fs.AddFile("file2.txt", []byte("content2"), vos.PermRO)
+	fs := NewMemFS(types.PermRW)
+	fs.AddFile("file1.txt", []byte("content1"), types.PermRO)
+	fs.AddFile("file2.txt", []byte("content2"), types.PermRO)
 	fs.AddDir("subdir")
-	fs.AddFile("subdir/nested.txt", []byte("nested"), vos.PermRO)
+	fs.AddFile("subdir/nested.txt", []byte("nested"), types.PermRO)
 
 	tests := []struct {
 		name       string
@@ -222,13 +222,13 @@ func TestMemFSList(t *testing.T) {
 			name:      "列出不存在的目录",
 			userStory: "用户尝试列出一个不存在的目录的内容，系统应该报错",
 			path:      "nonexistent",
-			wantErr:   vos.ErrNotFound,
+			wantErr:   types.ErrNotFound,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			entries, err := fs.List(ctx, tt.path, vos.ListOpts{})
+			entries, err := fs.List(ctx, tt.path, types.ListOpts{})
 			if tt.wantErr != nil {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr.Error()) {
 					t.Errorf("%s: 期望错误 %v，实际 %v", tt.userStory, tt.wantErr, err)
@@ -264,9 +264,9 @@ func TestMemFSList(t *testing.T) {
 // 用户故事：用户想要读取之前保存的文件内容。
 func TestMemFSOpen(t *testing.T) {
 	ctx := context.Background()
-	fs := NewMemFS(vos.PermRW)
-	fs.AddFile("readable.txt", []byte("hello"), vos.PermRO)
-	fs.AddFile("notreadable.txt", []byte("world"), vos.PermNone)
+	fs := NewMemFS(types.PermRW)
+	fs.AddFile("readable.txt", []byte("hello"), types.PermRO)
+	fs.AddFile("notreadable.txt", []byte("world"), types.PermNone)
 
 	tests := []struct {
 		name        string
@@ -286,13 +286,13 @@ func TestMemFSOpen(t *testing.T) {
 			name:      "打开无读取权限的文件",
 			userStory: "用户尝试打开一个没有读取权限的文件，应该被拒绝",
 			path:      "notreadable.txt",
-			wantErr:   vos.ErrNotReadable,
+			wantErr:   types.ErrNotReadable,
 		},
 		{
 			name:      "打开不存在的文件",
 			userStory: "用户尝试打开一个不存在的文件，应该收到错误",
 			path:      "missing.txt",
-			wantErr:   vos.ErrNotFound,
+			wantErr:   types.ErrNotFound,
 		},
 	}
 
@@ -324,7 +324,7 @@ func TestMemFSWrite(t *testing.T) {
 
 	t.Run("向有写权限的文件系统写入", func(t *testing.T) {
 		userStory := "用户想要创建一个新文件并写入内容"
-		fs := NewMemFS(vos.PermRW)
+		fs := NewMemFS(types.PermRW)
 		content := strings.NewReader("new content")
 
 		err := fs.Write(ctx, "newfile.txt", content)
@@ -344,19 +344,19 @@ func TestMemFSWrite(t *testing.T) {
 
 	t.Run("向无写权限的文件系统写入", func(t *testing.T) {
 		userStory := "用户的文件系统是只读的，无法写入"
-		fs := NewMemFS(vos.PermRO)
+		fs := NewMemFS(types.PermRO)
 		content := strings.NewReader("content")
 
 		err := fs.Write(ctx, "file.txt", content)
-		if err == nil || !strings.Contains(err.Error(), vos.ErrNotWritable.Error()) {
-			t.Errorf("%s: 期望错误 %v，实际 %v", userStory, vos.ErrNotWritable, err)
+		if err == nil || !strings.Contains(err.Error(), types.ErrNotWritable.Error()) {
+			t.Errorf("%s: 期望错误 %v，实际 %v", userStory, types.ErrNotWritable, err)
 		}
 	})
 
 	t.Run("覆盖已存在的文件", func(t *testing.T) {
 		userStory := "用户想要更新现有文件的内容"
-		fs := NewMemFS(vos.PermRW)
-		fs.AddFile("existing.txt", []byte("old"), vos.PermRW)
+		fs := NewMemFS(types.PermRW)
+		fs.AddFile("existing.txt", []byte("old"), types.PermRW)
 
 		newContent := strings.NewReader("new")
 		err := fs.Write(ctx, "existing.txt", newContent)
@@ -378,11 +378,11 @@ func TestMemFSWrite(t *testing.T) {
 // 用户故事：用户的程序有多个线程需要同时读写文件系统，需要确保不会出现数据竞争。
 func TestMemFSConcurrentAccess(t *testing.T) {
 	ctx := context.Background()
-	fs := NewMemFS(vos.PermRW)
+	fs := NewMemFS(types.PermRW)
 
 	// 用户预先添加一些文件
 	for i := 0; i < 10; i++ {
-		fs.AddFile(string(rune('a'+i)), []byte("data"), vos.PermRO)
+		fs.AddFile(string(rune('a'+i)), []byte("data"), types.PermRO)
 	}
 
 	// 模拟多个线程同时读取

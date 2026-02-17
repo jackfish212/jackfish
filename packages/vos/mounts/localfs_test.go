@@ -8,20 +8,20 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jackfish212/jackfish/vos"
+	"github.com/jackfish212/jackfish/vos/types"
 )
 
 // TestNewLocalFS 验证用户创建本地文件系统提供者的场景。
 // 用户故事：用户想要将本地文件系统的一个目录挂载到虚拟操作系统中，以便在统一的环境中访问本地文件。
 func TestNewLocalFS(t *testing.T) {
-	fs := NewLocalFS("/tmp", vos.PermRO)
+	fs := NewLocalFS("/tmp", types.PermRO)
 	// filepath.Clean converts to platform-specific separators
 	wantRoot := filepath.Clean("/tmp")
 	if fs.root != wantRoot {
 		t.Errorf("root = %q, want %q", fs.root, wantRoot)
 	}
-	if fs.perm != vos.PermRO {
-		t.Errorf("perm = %v, want %v", fs.perm, vos.PermRO)
+	if fs.perm != types.PermRO {
+		t.Errorf("perm = %v, want %v", fs.perm, types.PermRO)
 	}
 }
 
@@ -68,7 +68,7 @@ func TestLocalFSHostPath(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			fs := NewLocalFS(tt.root, vos.PermRO)
+			fs := NewLocalFS(tt.root, types.PermRO)
 			result := fs.hostPath(tt.vosPath)
 			// Normalize both paths for comparison
 			wantNormalized := filepath.Clean(tt.wantPath)
@@ -95,7 +95,7 @@ func TestLocalFSStat(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	fs := NewLocalFS(tempDir, vos.PermRO)
+	fs := NewLocalFS(tempDir, types.PermRO)
 
 	tests := []struct {
 		name        string
@@ -103,13 +103,13 @@ func TestLocalFSStat(t *testing.T) {
 		setup       func() error
 		path        string
 		wantErr     error
-		checkEntry  func(*testing.T, *vos.Entry)
+		checkEntry  func(*testing.T, *types.Entry)
 	}{
 		{
 			name:      "查看已存在的文件",
 			userStory: "用户查看一个已存在文件的详细信息",
 			path:      "test.txt",
-			checkEntry: func(t *testing.T, e *vos.Entry) {
+			checkEntry: func(t *testing.T, e *types.Entry) {
 				if e.Name != "test.txt" {
 					t.Errorf("Name = %q, want test.txt", e.Name)
 				}
@@ -125,7 +125,7 @@ func TestLocalFSStat(t *testing.T) {
 			name:      "查看已存在的目录",
 			userStory: "用户查看一个已存在目录的详细信息",
 			path:      "subdir",
-			checkEntry: func(t *testing.T, e *vos.Entry) {
+			checkEntry: func(t *testing.T, e *types.Entry) {
 				if !e.IsDir {
 					t.Error("should be a dir")
 				}
@@ -138,13 +138,13 @@ func TestLocalFSStat(t *testing.T) {
 			name:      "查看不存在的文件",
 			userStory: "用户尝试查看一个不存在的文件",
 			path:      "nonexistent",
-			wantErr:   vos.ErrNotFound,
+			wantErr:   types.ErrNotFound,
 		},
 		{
 			name:      "查看根目录",
 			userStory: "用户查看根目录的详细信息",
 			path:      "",
-			checkEntry: func(t *testing.T, e *vos.Entry) {
+			checkEntry: func(t *testing.T, e *types.Entry) {
 				if !e.IsDir {
 					t.Error("root should be a dir")
 				}
@@ -184,7 +184,7 @@ func TestLocalFSList(t *testing.T) {
 	os.Mkdir(filepath.Join(tempDir, "dir2"), 0o755)
 	os.WriteFile(filepath.Join(tempDir, "dir1", "nested.txt"), []byte("nested"), 0o644)
 
-	fs := NewLocalFS(tempDir, vos.PermRO)
+	fs := NewLocalFS(tempDir, types.PermRO)
 
 	tests := []struct {
 		name       string
@@ -212,13 +212,13 @@ func TestLocalFSList(t *testing.T) {
 			name:      "列出不存在的目录",
 			userStory: "用户尝试列出一个不存在的目录",
 			path:      "nonexistent",
-			wantErr:   vos.ErrNotFound,
+			wantErr:   types.ErrNotFound,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			entries, err := fs.List(ctx, tt.path, vos.ListOpts{})
+			entries, err := fs.List(ctx, tt.path, types.ListOpts{})
 			if tt.wantErr != nil {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr.Error()) {
 					t.Errorf("got error %v, want %v", err, tt.wantErr)
@@ -256,7 +256,7 @@ func TestLocalFSOpen(t *testing.T) {
 	os.WriteFile(testFile, []byte("hello world"), 0o644)
 
 	t.Run("用户读取有权限的文件", func(t *testing.T) {
-		fs := NewLocalFS(tempDir, vos.PermRO)
+		fs := NewLocalFS(tempDir, types.PermRO)
 		rc, err := fs.Open(ctx, "readable.txt")
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -269,20 +269,20 @@ func TestLocalFSOpen(t *testing.T) {
 	})
 
 	t.Run("用户读取没有权限的文件", func(t *testing.T) {
-		fs := NewLocalFS(tempDir, vos.PermNone)
+		fs := NewLocalFS(tempDir, types.PermNone)
 		_, err := fs.Open(ctx, "readable.txt")
-		if err == nil || !strings.Contains(err.Error(), vos.ErrNotReadable.Error()) {
-			t.Errorf("got error %v, want %v", err, vos.ErrNotReadable)
+		if err == nil || !strings.Contains(err.Error(), types.ErrNotReadable.Error()) {
+			t.Errorf("got error %v, want %v", err, types.ErrNotReadable)
 		}
 	})
 
 	t.Run("用户读取不存在的文件", func(t *testing.T) {
-		fs := NewLocalFS(tempDir, vos.PermRO)
+		fs := NewLocalFS(tempDir, types.PermRO)
 		_, err := fs.Open(ctx, "nonexistent.txt")
 		if err == nil {
 			t.Error("expected error for nonexistent file")
 		}
-		// os.Open returns a system error, not vos.ErrNotFound
+		// os.Open returns a system error, not types.ErrNotFound
 	})
 }
 
@@ -293,7 +293,7 @@ func TestLocalFSWrite(t *testing.T) {
 	tempDir := t.TempDir()
 
 	t.Run("用户写入有权限的文件", func(t *testing.T) {
-		fs := NewLocalFS(tempDir, vos.PermRW)
+		fs := NewLocalFS(tempDir, types.PermRW)
 		content := strings.NewReader("test content")
 		err := fs.Write(ctx, "newfile.txt", content)
 		if err != nil {
@@ -311,16 +311,16 @@ func TestLocalFSWrite(t *testing.T) {
 	})
 
 	t.Run("用户写入没有权限的文件", func(t *testing.T) {
-		fs := NewLocalFS(tempDir, vos.PermRO)
+		fs := NewLocalFS(tempDir, types.PermRO)
 		content := strings.NewReader("content")
 		err := fs.Write(ctx, "file.txt", content)
-		if err == nil || !strings.Contains(err.Error(), vos.ErrNotWritable.Error()) {
-			t.Errorf("got error %v, want %v", err, vos.ErrNotWritable)
+		if err == nil || !strings.Contains(err.Error(), types.ErrNotWritable.Error()) {
+			t.Errorf("got error %v, want %v", err, types.ErrNotWritable)
 		}
 	})
 
 	t.Run("用户写入时自动创建嵌套目录", func(t *testing.T) {
-		fs := NewLocalFS(tempDir, vos.PermRW)
+		fs := NewLocalFS(tempDir, types.PermRW)
 		content := strings.NewReader("nested content")
 		err := fs.Write(ctx, "a/b/c/file.txt", content)
 		if err != nil {
@@ -338,7 +338,7 @@ func TestLocalFSWrite(t *testing.T) {
 		existingFile := filepath.Join(tempDir, "overwrite.txt")
 		os.WriteFile(existingFile, []byte("old"), 0o644)
 
-		fs := NewLocalFS(tempDir, vos.PermRW)
+		fs := NewLocalFS(tempDir, types.PermRW)
 		content := strings.NewReader("new")
 		err := fs.Write(ctx, "overwrite.txt", content)
 		if err != nil {
@@ -366,7 +366,7 @@ func TestLocalFSSearch(t *testing.T) {
 	os.Mkdir(subdir, 0o755)
 	os.WriteFile(filepath.Join(subdir, "helper.go"), []byte("helper code"), 0o644)
 
-	fs := NewLocalFS(tempDir, vos.PermRO)
+	fs := NewLocalFS(tempDir, types.PermRO)
 
 	tests := []struct {
 		name       string
@@ -406,7 +406,7 @@ func TestLocalFSSearch(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			results, err := fs.Search(ctx, tt.query, vos.SearchOpts{})
+			results, err := fs.Search(ctx, tt.query, types.SearchOpts{})
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -439,9 +439,9 @@ func TestLocalFSSearchMaxResults(t *testing.T) {
 		os.WriteFile(filepath.Join(tempDir, "file"+string(rune('0'+i))+".txt"), []byte("data"), 0o644)
 	}
 
-	fs := NewLocalFS(tempDir, vos.PermRO)
+	fs := NewLocalFS(tempDir, types.PermRO)
 
-	results, err := fs.Search(ctx, "file", vos.SearchOpts{MaxResults: 3})
+	results, err := fs.Search(ctx, "file", types.SearchOpts{MaxResults: 3})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -456,7 +456,7 @@ func TestLocalFSPermissions(t *testing.T) {
 	tests := []struct {
 		name      string
 		userStory string
-		perm      vos.Perm
+		perm      types.Perm
 		wantRead  bool
 		wantWrite bool
 		wantExec  bool
@@ -464,27 +464,27 @@ func TestLocalFSPermissions(t *testing.T) {
 		{
 			name:      "只读权限",
 			userStory: "用户设置文件系统为只读模式",
-			perm:      vos.PermRO, wantRead: true, wantWrite: false, wantExec: false,
+			perm:      types.PermRO, wantRead: true, wantWrite: false, wantExec: false,
 		},
 		{
 			name:      "读写权限",
 			userStory: "用户设置文件系统为读写模式",
-			perm:      vos.PermRW, wantRead: true, wantWrite: true, wantExec: false,
+			perm:      types.PermRW, wantRead: true, wantWrite: true, wantExec: false,
 		},
 		{
 			name:      "读执行权限",
 			userStory: "用户设置文件系统为可读可执行模式",
-			perm:      vos.PermRX, wantRead: true, wantWrite: false, wantExec: true,
+			perm:      types.PermRX, wantRead: true, wantWrite: false, wantExec: true,
 		},
 		{
 			name:      "完全权限",
 			userStory: "用户设置文件系统为完全访问模式",
-			perm:      vos.PermRWX, wantRead: true, wantWrite: true, wantExec: true,
+			perm:      types.PermRWX, wantRead: true, wantWrite: true, wantExec: true,
 		},
 		{
 			name:      "无权限",
 			userStory: "用户设置文件系统为无权限模式",
-			perm:      vos.PermNone, wantRead: false, wantWrite: false, wantExec: false,
+			perm:      types.PermNone, wantRead: false, wantWrite: false, wantExec: false,
 		},
 	}
 

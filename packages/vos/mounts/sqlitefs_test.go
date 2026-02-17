@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jackfish212/jackfish/vos"
+	"github.com/jackfish212/jackfish/vos/types"
 )
 
 // tempDB creates a temporary database file and returns its path.
@@ -26,7 +26,7 @@ func TestNewSQLiteFS(t *testing.T) {
 	dbPath := tempDB(t)
 
 	// 用户创建了一个有读写权限的 SQLite 文件系统
-	fs, err := NewSQLiteFS(dbPath, vos.PermRW)
+	fs, err := NewSQLiteFS(dbPath, types.PermRW)
 	if err != nil {
 		t.Fatalf("创建 SQLite 文件系统失败: %v", err)
 	}
@@ -36,8 +36,8 @@ func TestNewSQLiteFS(t *testing.T) {
 		t.Fatal("文件系统为 nil")
 	}
 	// 用户希望确保这个文件系统有正确的默认权限
-	if fs.perm != vos.PermRW {
-		t.Errorf("权限设置错误，期望 %v，实际 %v", vos.PermRW, fs.perm)
+	if fs.perm != types.PermRW {
+		t.Errorf("权限设置错误，期望 %v，实际 %v", types.PermRW, fs.perm)
 	}
 }
 
@@ -47,7 +47,7 @@ func TestSQLiteFSInitDB(t *testing.T) {
 	dbPath := tempDB(t)
 
 	// 用户首次创建 SQLite 文件系统
-	fs, err := NewSQLiteFS(dbPath, vos.PermRW)
+	fs, err := NewSQLiteFS(dbPath, types.PermRW)
 	if err != nil {
 		t.Fatalf("创建文件系统失败: %v", err)
 	}
@@ -59,7 +59,7 @@ func TestSQLiteFSInitDB(t *testing.T) {
 	}
 
 	// 用户再次打开同一个数据库，应该成功
-	fs2, err := NewSQLiteFS(dbPath, vos.PermRW)
+	fs2, err := NewSQLiteFS(dbPath, types.PermRW)
 	if err != nil {
 		t.Fatalf("再次打开数据库失败: %v", err)
 	}
@@ -74,7 +74,7 @@ func TestSQLiteFSWrite(t *testing.T) {
 
 	t.Run("向有写权限的文件系统写入", func(t *testing.T) {
 		userStory := "用户想要创建一个新文件并写入内容"
-		fs, err := NewSQLiteFS(dbPath, vos.PermRW)
+		fs, err := NewSQLiteFS(dbPath, types.PermRW)
 		if err != nil {
 			t.Fatalf("创建文件系统失败: %v", err)
 		}
@@ -101,7 +101,7 @@ func TestSQLiteFSWrite(t *testing.T) {
 
 	t.Run("向无写权限的文件系统写入", func(t *testing.T) {
 		userStory := "用户的文件系统是只读的，无法写入"
-		fs, err := NewSQLiteFS(dbPath, vos.PermRO)
+		fs, err := NewSQLiteFS(dbPath, types.PermRO)
 		if err != nil {
 			t.Fatalf("创建文件系统失败: %v", err)
 		}
@@ -109,14 +109,14 @@ func TestSQLiteFSWrite(t *testing.T) {
 
 		content := strings.NewReader("content")
 		err = fs.Write(ctx, "file.txt", content)
-		if err == nil || !strings.Contains(err.Error(), vos.ErrNotWritable.Error()) {
-			t.Errorf("%s: 期望错误 %v，实际 %v", userStory, vos.ErrNotWritable, err)
+		if err == nil || !strings.Contains(err.Error(), types.ErrNotWritable.Error()) {
+			t.Errorf("%s: 期望错误 %v，实际 %v", userStory, types.ErrNotWritable, err)
 		}
 	})
 
 	t.Run("覆盖已存在的文件", func(t *testing.T) {
 		userStory := "用户想要更新现有文件的内容"
-		fs, err := NewSQLiteFS(dbPath, vos.PermRW)
+		fs, err := NewSQLiteFS(dbPath, types.PermRW)
 		if err != nil {
 			t.Fatalf("创建文件系统失败: %v", err)
 		}
@@ -142,7 +142,7 @@ func TestSQLiteFSWrite(t *testing.T) {
 
 	t.Run("写入带目录层级的文件", func(t *testing.T) {
 		userStory := "用户想要在子目录中创建文件"
-		fs, err := NewSQLiteFS(dbPath, vos.PermRW)
+		fs, err := NewSQLiteFS(dbPath, types.PermRW)
 		if err != nil {
 			t.Fatalf("创建文件系统失败: %v", err)
 		}
@@ -173,7 +173,7 @@ func TestSQLiteFSStat(t *testing.T) {
 	t.Run("查看已存在的文件信息", func(t *testing.T) {
 		dbPath := tempDB(t)
 		userStory := "用户写入了一个文件后，想要查看它的详细信息"
-		fs, err := NewSQLiteFS(dbPath, vos.PermRW)
+		fs, err := NewSQLiteFS(dbPath, types.PermRW)
 		if err != nil {
 			t.Fatalf("创建文件系统失败: %v", err)
 		}
@@ -203,7 +203,7 @@ func TestSQLiteFSStat(t *testing.T) {
 	t.Run("查看目录信息", func(t *testing.T) {
 		dbPath := tempDB(t)
 		userStory := "用户创建了子目录中的文件后，想要查看目录信息"
-		fs, err := NewSQLiteFS(dbPath, vos.PermRW)
+		fs, err := NewSQLiteFS(dbPath, types.PermRW)
 		if err != nil {
 			t.Fatalf("创建文件系统失败: %v", err)
 		}
@@ -224,7 +224,7 @@ func TestSQLiteFSStat(t *testing.T) {
 	t.Run("查看根目录", func(t *testing.T) {
 		dbPath := tempDB(t)
 		userStory := "用户查看根目录，应该总是能访问"
-		fs, err := NewSQLiteFS(dbPath, vos.PermRW)
+		fs, err := NewSQLiteFS(dbPath, types.PermRW)
 		if err != nil {
 			t.Fatalf("创建文件系统失败: %v", err)
 		}
@@ -243,22 +243,22 @@ func TestSQLiteFSStat(t *testing.T) {
 	t.Run("查看不存在的文件", func(t *testing.T) {
 		dbPath := tempDB(t)
 		userStory := "用户尝试查看一个不存在的文件，应该收到错误"
-		fs, err := NewSQLiteFS(dbPath, vos.PermRW)
+		fs, err := NewSQLiteFS(dbPath, types.PermRW)
 		if err != nil {
 			t.Fatalf("创建文件系统失败: %v", err)
 		}
 		defer fs.Close()
 
 		_, err = fs.Stat(ctx, "nonexistent.txt")
-		if err == nil || !strings.Contains(err.Error(), vos.ErrNotFound.Error()) {
-			t.Errorf("%s: 期望错误 %v，实际 %v", userStory, vos.ErrNotFound, err)
+		if err == nil || !strings.Contains(err.Error(), types.ErrNotFound.Error()) {
+			t.Errorf("%s: 期望错误 %v，实际 %v", userStory, types.ErrNotFound, err)
 		}
 	})
 
 	t.Run("带前导斜杠的路径", func(t *testing.T) {
 		dbPath := tempDB(t)
 		userStory := "用户输入的路径带有前导斜杠，系统应该能正确处理"
-		fs, err := NewSQLiteFS(dbPath, vos.PermRW)
+		fs, err := NewSQLiteFS(dbPath, types.PermRW)
 		if err != nil {
 			t.Fatalf("创建文件系统失败: %v", err)
 		}
@@ -284,7 +284,7 @@ func TestSQLiteFSList(t *testing.T) {
 	t.Run("列出根目录内容", func(t *testing.T) {
 		dbPath := tempDB(t)
 		userStory := "用户查看根目录里有什么文件和文件夹"
-		fs, err := NewSQLiteFS(dbPath, vos.PermRW)
+		fs, err := NewSQLiteFS(dbPath, types.PermRW)
 		if err != nil {
 			t.Fatalf("创建文件系统失败: %v", err)
 		}
@@ -294,7 +294,7 @@ func TestSQLiteFSList(t *testing.T) {
 		fs.Write(ctx, "file2.txt", strings.NewReader("content2"))
 		fs.Write(ctx, "subdir/nested.txt", strings.NewReader("nested"))
 
-		entries, err := fs.List(ctx, "", vos.ListOpts{})
+		entries, err := fs.List(ctx, "", types.ListOpts{})
 		if err != nil {
 			t.Fatalf("%s: %v", userStory, err)
 		}
@@ -317,7 +317,7 @@ func TestSQLiteFSList(t *testing.T) {
 	t.Run("列出子目录内容", func(t *testing.T) {
 		dbPath := tempDB(t)
 		userStory := "用户进入子目录查看里面的文件"
-		fs, err := NewSQLiteFS(dbPath, vos.PermRW)
+		fs, err := NewSQLiteFS(dbPath, types.PermRW)
 		if err != nil {
 			t.Fatalf("创建文件系统失败: %v", err)
 		}
@@ -326,7 +326,7 @@ func TestSQLiteFSList(t *testing.T) {
 		fs.Write(ctx, "subdir/file1.txt", strings.NewReader("content1"))
 		fs.Write(ctx, "subdir/file2.txt", strings.NewReader("content2"))
 
-		entries, err := fs.List(ctx, "subdir", vos.ListOpts{})
+		entries, err := fs.List(ctx, "subdir", types.ListOpts{})
 		if err != nil {
 			t.Fatalf("%s: %v", userStory, err)
 		}
@@ -339,15 +339,15 @@ func TestSQLiteFSList(t *testing.T) {
 	t.Run("列出不存在的目录", func(t *testing.T) {
 		dbPath := tempDB(t)
 		userStory := "用户尝试列出一个不存在的目录，应该收到错误"
-		fs, err := NewSQLiteFS(dbPath, vos.PermRW)
+		fs, err := NewSQLiteFS(dbPath, types.PermRW)
 		if err != nil {
 			t.Fatalf("创建文件系统失败: %v", err)
 		}
 		defer fs.Close()
 
-		_, err = fs.List(ctx, "nonexistent", vos.ListOpts{})
-		if err == nil || !strings.Contains(err.Error(), vos.ErrNotFound.Error()) {
-			t.Errorf("%s: 期望错误 %v，实际 %v", userStory, vos.ErrNotFound, err)
+		_, err = fs.List(ctx, "nonexistent", types.ListOpts{})
+		if err == nil || !strings.Contains(err.Error(), types.ErrNotFound.Error()) {
+			t.Errorf("%s: 期望错误 %v，实际 %v", userStory, types.ErrNotFound, err)
 		}
 	})
 }
@@ -360,7 +360,7 @@ func TestSQLiteFSOpen(t *testing.T) {
 	t.Run("打开已存在的文件", func(t *testing.T) {
 		dbPath := tempDB(t)
 		userStory := "用户打开一个有内容的文件"
-		fs, err := NewSQLiteFS(dbPath, vos.PermRW)
+		fs, err := NewSQLiteFS(dbPath, types.PermRW)
 		if err != nil {
 			t.Fatalf("创建文件系统失败: %v", err)
 		}
@@ -386,22 +386,22 @@ func TestSQLiteFSOpen(t *testing.T) {
 	t.Run("打开不存在的文件", func(t *testing.T) {
 		dbPath := tempDB(t)
 		userStory := "用户尝试打开一个不存在的文件，应该收到错误"
-		fs, err := NewSQLiteFS(dbPath, vos.PermRW)
+		fs, err := NewSQLiteFS(dbPath, types.PermRW)
 		if err != nil {
 			t.Fatalf("创建文件系统失败: %v", err)
 		}
 		defer fs.Close()
 
 		_, err = fs.Open(ctx, "missing.txt")
-		if err == nil || !strings.Contains(err.Error(), vos.ErrNotFound.Error()) {
-			t.Errorf("%s: 期望错误 %v，实际 %v", userStory, vos.ErrNotFound, err)
+		if err == nil || !strings.Contains(err.Error(), types.ErrNotFound.Error()) {
+			t.Errorf("%s: 期望错误 %v，实际 %v", userStory, types.ErrNotFound, err)
 		}
 	})
 
 	t.Run("读取嵌套目录中的文件", func(t *testing.T) {
 		dbPath := tempDB(t)
 		userStory := "用户读取子目录中的文件"
-		fs, err := NewSQLiteFS(dbPath, vos.PermRW)
+		fs, err := NewSQLiteFS(dbPath, types.PermRW)
 		if err != nil {
 			t.Fatalf("创建文件系统失败: %v", err)
 		}
@@ -432,7 +432,7 @@ func TestSQLiteFSPersistence(t *testing.T) {
 		userStory := "用户写入数据后关闭，再次打开时数据仍然存在"
 
 		// 第一次会话：写入数据
-		fs1, err := NewSQLiteFS(dbPath, vos.PermRW)
+		fs1, err := NewSQLiteFS(dbPath, types.PermRW)
 		if err != nil {
 			t.Fatalf("创建文件系统失败: %v", err)
 		}
@@ -441,7 +441,7 @@ func TestSQLiteFSPersistence(t *testing.T) {
 		fs1.Close()
 
 		// 第二次会话：读取数据
-		fs2, err := NewSQLiteFS(dbPath, vos.PermRW)
+		fs2, err := NewSQLiteFS(dbPath, types.PermRW)
 		if err != nil {
 			t.Fatalf("再次打开文件系统失败: %v", err)
 		}
@@ -477,7 +477,7 @@ func TestSQLiteFSDelete(t *testing.T) {
 	t.Run("删除已存在的文件", func(t *testing.T) {
 		dbPath := tempDB(t)
 		userStory := "用户删除一个不再需要的文件"
-		fs, err := NewSQLiteFS(dbPath, vos.PermRW)
+		fs, err := NewSQLiteFS(dbPath, types.PermRW)
 		if err != nil {
 			t.Fatalf("创建文件系统失败: %v", err)
 		}
@@ -499,7 +499,7 @@ func TestSQLiteFSDelete(t *testing.T) {
 
 		// 验证文件已删除
 		_, err = fs.Stat(ctx, "toberemoved.txt")
-		if err == nil || !strings.Contains(err.Error(), vos.ErrNotFound.Error()) {
+		if err == nil || !strings.Contains(err.Error(), types.ErrNotFound.Error()) {
 			t.Errorf("%s: 文件应该已删除", userStory)
 		}
 	})
@@ -507,22 +507,22 @@ func TestSQLiteFSDelete(t *testing.T) {
 	t.Run("删除不存在的文件", func(t *testing.T) {
 		dbPath := tempDB(t)
 		userStory := "用户尝试删除一个不存在的文件"
-		fs, err := NewSQLiteFS(dbPath, vos.PermRW)
+		fs, err := NewSQLiteFS(dbPath, types.PermRW)
 		if err != nil {
 			t.Fatalf("创建文件系统失败: %v", err)
 		}
 		defer fs.Close()
 
 		err = fs.Delete(ctx, "nonexistent.txt")
-		if err == nil || !strings.Contains(err.Error(), vos.ErrNotFound.Error()) {
-			t.Errorf("%s: 期望错误 %v，实际 %v", userStory, vos.ErrNotFound, err)
+		if err == nil || !strings.Contains(err.Error(), types.ErrNotFound.Error()) {
+			t.Errorf("%s: 期望错误 %v，实际 %v", userStory, types.ErrNotFound, err)
 		}
 	})
 
 	t.Run("删除目录及其内容", func(t *testing.T) {
 		dbPath := tempDB(t)
 		userStory := "用户删除一个目录，目录下的所有文件也应该被删除"
-		fs, err := NewSQLiteFS(dbPath, vos.PermRW)
+		fs, err := NewSQLiteFS(dbPath, types.PermRW)
 		if err != nil {
 			t.Fatalf("创建文件系统失败: %v", err)
 		}
@@ -540,11 +540,11 @@ func TestSQLiteFSDelete(t *testing.T) {
 
 		// 验证目录和子文件都已删除
 		_, err = fs.Stat(ctx, "dir")
-		if err == nil || !strings.Contains(err.Error(), vos.ErrNotFound.Error()) {
+		if err == nil || !strings.Contains(err.Error(), types.ErrNotFound.Error()) {
 			t.Errorf("%s: 目录应该已删除", userStory)
 		}
 		_, err = fs.Stat(ctx, "dir/file1.txt")
-		if err == nil || !strings.Contains(err.Error(), vos.ErrNotFound.Error()) {
+		if err == nil || !strings.Contains(err.Error(), types.ErrNotFound.Error()) {
 			t.Errorf("%s: 子文件应该已删除", userStory)
 		}
 	})

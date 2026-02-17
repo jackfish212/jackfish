@@ -10,14 +10,14 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jackfish212/jackfish/vos"
+	"github.com/jackfish212/jackfish/vos/types"
 )
 
 // Compile-time interface checks.
 var (
-	_ vos.Provider = (*MemFS)(nil)
-	_ vos.Readable = (*MemFS)(nil)
-	_ vos.Writable = (*MemFS)(nil)
+	_ types.Provider = (*MemFS)(nil)
+	_ types.Readable = (*MemFS)(nil)
+	_ types.Writable = (*MemFS)(nil)
 )
 
 // MemFS is an in-memory filesystem. It implements Provider + Readable + Writable.
@@ -25,20 +25,20 @@ var (
 type MemFS struct {
 	mu    sync.RWMutex
 	files map[string]*memFile
-	perm  vos.Perm // default perm for newly written files
+	perm  types.Perm // default perm for newly written files
 }
 
 type memFile struct {
 	content  []byte
 	isDir    bool
-	perm     vos.Perm
+	perm     types.Perm
 	modified time.Time
 	meta     map[string]string
 }
 
 // NewMemFS creates a new in-memory filesystem with the given default
 // permission for writes.
-func NewMemFS(perm vos.Perm) *MemFS {
+func NewMemFS(perm types.Perm) *MemFS {
 	return &MemFS{
 		files: make(map[string]*memFile),
 		perm:  perm,
@@ -46,7 +46,7 @@ func NewMemFS(perm vos.Perm) *MemFS {
 }
 
 // AddFile adds (or replaces) a file programmatically.
-func (fs *MemFS) AddFile(path string, content []byte, perm vos.Perm) {
+func (fs *MemFS) AddFile(path string, content []byte, perm types.Perm) {
 	fs.mu.Lock()
 	defer fs.mu.Unlock()
 	fs.files[normPath(path)] = &memFile{
@@ -62,7 +62,7 @@ func (fs *MemFS) AddDir(path string) {
 	defer fs.mu.Unlock()
 	fs.files[normPath(path)] = &memFile{
 		isDir:    true,
-		perm:     vos.PermRX,
+		perm:     types.PermRX,
 		modified: time.Now(),
 	}
 }
@@ -71,7 +71,7 @@ func (fs *MemFS) AddDir(path string) {
 // Provider (Stat + List)
 // ---------------------------------------------------------------------------
 
-func (fs *MemFS) Stat(_ context.Context, path string) (*vos.Entry, error) {
+func (fs *MemFS) Stat(_ context.Context, path string) (*types.Entry, error) {
 	fs.mu.RLock()
 	defer fs.mu.RUnlock()
 
@@ -89,19 +89,19 @@ func (fs *MemFS) Stat(_ context.Context, path string) (*vos.Entry, error) {
 	}
 	for k := range fs.files {
 		if strings.HasPrefix(k, prefix) {
-			return &vos.Entry{
+			return &types.Entry{
 				Name:  baseName(path),
 				Path:  path,
 				IsDir: true,
-				Perm:  vos.PermRX,
+				Perm:  types.PermRX,
 			}, nil
 		}
 	}
 
-	return nil, fmt.Errorf("%w: %s", vos.ErrNotFound, path)
+	return nil, fmt.Errorf("%w: %s", types.ErrNotFound, path)
 }
 
-func (fs *MemFS) List(_ context.Context, path string, _ vos.ListOpts) ([]vos.Entry, error) {
+func (fs *MemFS) List(_ context.Context, path string, _ types.ListOpts) ([]types.Entry, error) {
 	fs.mu.RLock()
 	defer fs.mu.RUnlock()
 
@@ -112,7 +112,7 @@ func (fs *MemFS) List(_ context.Context, path string, _ vos.ListOpts) ([]vos.Ent
 	}
 
 	seen := make(map[string]bool)
-	var entries []vos.Entry
+	var entries []types.Entry
 
 	for k, f := range fs.files {
 		if !strings.HasPrefix(k, prefix) {
@@ -137,11 +137,11 @@ func (fs *MemFS) List(_ context.Context, path string, _ vos.ListOpts) ([]vos.Ent
 		seen[name] = true
 
 		if isImplicitDir {
-			entries = append(entries, vos.Entry{
+			entries = append(entries, types.Entry{
 				Name:  name,
 				Path:  prefix + name,
 				IsDir: true,
-				Perm:  vos.PermRX,
+				Perm:  types.PermRX,
 			})
 		} else {
 			entries = append(entries, *f.toEntry(prefix+name))
@@ -150,7 +150,7 @@ func (fs *MemFS) List(_ context.Context, path string, _ vos.ListOpts) ([]vos.Ent
 
 	// If path is not root and no entries were found, return error
 	if path != "" && len(entries) == 0 {
-		return nil, fmt.Errorf("%w: %s", vos.ErrNotFound, path)
+		return nil, fmt.Errorf("%w: %s", types.ErrNotFound, path)
 	}
 
 	sort.Slice(entries, func(i, j int) bool {
@@ -170,10 +170,10 @@ func (fs *MemFS) Open(_ context.Context, path string) (io.ReadCloser, error) {
 
 	f, ok := fs.files[normPath(path)]
 	if !ok {
-		return nil, fmt.Errorf("%w: %s", vos.ErrNotFound, path)
+		return nil, fmt.Errorf("%w: %s", types.ErrNotFound, path)
 	}
 	if !f.perm.CanRead() {
-		return nil, fmt.Errorf("%w: %s", vos.ErrNotReadable, path)
+		return nil, fmt.Errorf("%w: %s", types.ErrNotReadable, path)
 	}
 
 	return io.NopCloser(bytes.NewReader(f.content)), nil
@@ -185,7 +185,7 @@ func (fs *MemFS) Open(_ context.Context, path string) (io.ReadCloser, error) {
 
 func (fs *MemFS) Write(_ context.Context, path string, r io.Reader) error {
 	if !fs.perm.CanWrite() {
-		return fmt.Errorf("%w: %s", vos.ErrNotWritable, path)
+		return fmt.Errorf("%w: %s", types.ErrNotWritable, path)
 	}
 
 	data, err := io.ReadAll(r)
@@ -214,8 +214,8 @@ func (fs *MemFS) Write(_ context.Context, path string, r io.Reader) error {
 // helpers
 // ---------------------------------------------------------------------------
 
-func (f *memFile) toEntry(path string) *vos.Entry {
-	return &vos.Entry{
+func (f *memFile) toEntry(path string) *types.Entry {
+	return &types.Entry{
 		Name:     baseName(path),
 		Path:     path,
 		IsDir:    f.isDir,
@@ -226,7 +226,7 @@ func (f *memFile) toEntry(path string) *vos.Entry {
 	}
 }
 
-// MountInfo implements vos.MountInfoProvider.
+// MountInfo implements types.MountInfoProvider.
 func (fs *MemFS) MountInfo() (string, string) {
 	return "memfs", "in-memory"
 }

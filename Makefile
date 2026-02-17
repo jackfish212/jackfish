@@ -17,7 +17,7 @@ endif
 # Platform settings
 PLATFORMS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64
 
-.PHONY: all clean build jackfish-cli jf llm-with-vos lark-ping-pong lark-with-agent-vos examples help
+.PHONY: all clean build jackfish-cli jf llm-with-vos lark-ping-pong lark-with-agent-vos voshell examples help
 
 # Default target
 all: build

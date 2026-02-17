@@ -19,7 +19,7 @@ import (
 	"github.com/jackfish212/jackfish/llm"
 	"github.com/jackfish212/jackfish/llm/providers/openai"
 	vos "github.com/jackfish212/jackfish/vos"
-	_ "github.com/jackfish212/jackfish/vos/builtins"
+	_ "github.com/jackfish212/jackfish/vlinux"
 	"github.com/jackfish212/jackfish/vos/mounts"
 )
 
@@ -166,7 +166,7 @@ type Agent struct {
 
 // NewAgent 创建新的 Agent
 func NewAgent(v *vos.VirtualOS, llmClient llm.Client, config *llm.ProviderConfig) *Agent {
-	shell := v.Shell()
+	shell := v.Shell("main")
 	shell.Env.Set("PATH", "/bin:/tools")
 
 	return &Agent{
@@ -319,7 +319,7 @@ func createVOSShellTool() llm.Tool {
 
 // setupDemoVOS 创建一个包含示例内容的 VOS 实例
 func setupDemoVOS() *vos.VirtualOS {
-	v := vos.New()
+	v, _ := vos.StartVOS()
 
 	// 1. 挂载文档目录（内存文件系统）
 	docs := mounts.NewMemFS(vos.PermRW)

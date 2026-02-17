@@ -5,7 +5,9 @@ use (
 	./examples/lark-ping-pong
 	./examples/lark-with-agent-vos
 	./examples/llm-with-vos
+	./examples/voshell
 	./packages/audit
+	./packages/vlinux
 	./test/packages
 )
 

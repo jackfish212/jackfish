@@ -5,11 +5,6 @@ import (
 	"github.com/jackfish212/jackfish/vos/mounts"
 )
 
-func init() {
-	// Auto-register this package's RegisterBuiltins function with vos
-	vos.RegisterBuiltinFunc(RegisterBuiltins)
-}
-
 // RegisterBuiltins mounts standard VOS utilities at the given path (e.g. "/bin").
 // These commands are thin wrappers around VOS operations; they read PWD from
 // context (vos.Env(ctx, "PWD")) and handle -h/--help themselves.

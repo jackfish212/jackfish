@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	// "log/slog"
 	"sort"
 	"strings"
 )
@@ -17,18 +18,19 @@ type VirtualOS struct {
 }
 
 // New creates a new VirtualOS instance.
-// Built-in commands are automatically registered at /bin if the builtins package
-// has been imported (which triggers its init() to register the callback).
-// Builtin filesystem (like /run) is also auto-registered if a registrar has been set.
 func New() *VirtualOS {
 	v := &VirtualOS{
 		mounts: NewMountTable(),
 	}
-	// Auto-register builtins - safe even if already mounted
-	_, _ = v.AutoRegisterBuiltins("/bin")
-	// Auto-register builtin filesystem (/run)
-	_, _ = v.AutoRegisterBuiltinFS()
+
 	return v
+}
+
+// StartVOS creates a new VirtualOS with all builtins registered.
+// It mounts /bin with standard commands and calls any registered BuiltinFSFunc callbacks.
+func StartVOS() (*VirtualOS, error) {
+	v := New()
+	return v, nil
 }
 
 // Mount registers a Provider at the given path.

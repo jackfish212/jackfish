@@ -10,16 +10,16 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jackfish212/jackfish/vos"
+	"github.com/jackfish212/jackfish/vos/types"
 
 	_ "modernc.org/sqlite"
 )
 
 // Compile-time interface checks.
 var (
-	_ vos.Provider = (*SQLiteFS)(nil)
-	_ vos.Readable = (*SQLiteFS)(nil)
-	_ vos.Writable = (*SQLiteFS)(nil)
+	_ types.Provider = (*SQLiteFS)(nil)
+	_ types.Readable = (*SQLiteFS)(nil)
+	_ types.Writable = (*SQLiteFS)(nil)
 )
 
 // SQLiteFS is a SQLite-backed filesystem. It implements Provider + Readable + Writable.
@@ -28,13 +28,13 @@ var (
 type SQLiteFS struct {
 	db     *sql.DB
 	dbPath string
-	perm   vos.Perm
+	perm   types.Perm
 	mu     sync.RWMutex
 }
 
 // NewSQLiteFS creates a new SQLite-backed filesystem.
 // If the database file does not exist, it will be created with the necessary schema.
-func NewSQLiteFS(dbPath string, perm vos.Perm) (*SQLiteFS, error) {
+func NewSQLiteFS(dbPath string, perm types.Perm) (*SQLiteFS, error) {
 	db, err := sql.Open("sqlite", dbPath)
 	if err != nil {
 		return nil, fmt.Errorf("opening sqlite database: %w", err)
@@ -83,11 +83,11 @@ func (fs *SQLiteFS) Close() error {
 // Provider (Stat + List)
 // ---------------------------------------------------------------------------
 
-func (fs *SQLiteFS) Stat(_ context.Context, path string) (*vos.Entry, error) {
+func (fs *SQLiteFS) Stat(_ context.Context, path string) (*types.Entry, error) {
 	path = normPath(path)
 
 	// Direct match
-	var entry vos.Entry
+	var entry types.Entry
 	var permInt int
 	var modified int64
 	var isDir bool
@@ -115,25 +115,25 @@ func (fs *SQLiteFS) Stat(_ context.Context, path string) (*vos.Entry, error) {
 		`, checkPath).Scan(&count)
 
 		if err == nil && count > 0 {
-			return &vos.Entry{
+			return &types.Entry{
 				Name:  baseName(path),
 				Path:  path,
 				IsDir: true,
-				Perm:  vos.PermRX,
+				Perm:  types.PermRX,
 			}, nil
 		}
 
 		// Root directory is always accessible
 		if path == "" {
-			return &vos.Entry{
+			return &types.Entry{
 				Name:  "/",
 				Path:  "",
 				IsDir: true,
-				Perm:  vos.PermRX,
+				Perm:  types.PermRX,
 			}, nil
 		}
 
-		return nil, fmt.Errorf("%w: %s", vos.ErrNotFound, path)
+		return nil, fmt.Errorf("%w: %s", types.ErrNotFound, path)
 	}
 
 	if err != nil {
@@ -142,7 +142,7 @@ func (fs *SQLiteFS) Stat(_ context.Context, path string) (*vos.Entry, error) {
 
 	entry.Name = baseName(path)
 	entry.IsDir = isDir
-	entry.Perm = vos.Perm(permInt)
+	entry.Perm = types.Perm(permInt)
 	entry.Modified = time.Unix(modified, 0)
 
 	if !isDir {
@@ -157,7 +157,7 @@ func (fs *SQLiteFS) Stat(_ context.Context, path string) (*vos.Entry, error) {
 	return &entry, nil
 }
 
-func (fs *SQLiteFS) List(_ context.Context, path string, _ vos.ListOpts) ([]vos.Entry, error) {
+func (fs *SQLiteFS) List(_ context.Context, path string, _ types.ListOpts) ([]types.Entry, error) {
 	path = normPath(path)
 
 	var rows *sql.Rows
@@ -182,7 +182,7 @@ func (fs *SQLiteFS) List(_ context.Context, path string, _ vos.ListOpts) ([]vos.
 	defer rows.Close()
 
 	seen := make(map[string]bool)
-	var entries []vos.Entry
+	var entries []types.Entry
 
 	prefix := path + "/"
 	if path == "" {
@@ -229,11 +229,11 @@ func (fs *SQLiteFS) List(_ context.Context, path string, _ vos.ListOpts) ([]vos.
 
 		childFullPath := prefix + name
 		if isImplicitDir {
-			entries = append(entries, vos.Entry{
+			entries = append(entries, types.Entry{
 				Name:  name,
 				Path:  childFullPath,
 				IsDir: true,
-				Perm:  vos.PermRX,
+				Perm:  types.PermRX,
 			})
 		} else {
 			entry, err := fs.Stat(context.Background(), childFullPath)
@@ -246,7 +246,7 @@ func (fs *SQLiteFS) List(_ context.Context, path string, _ vos.ListOpts) ([]vos.
 
 	// If path is not root and no entries were found, return error
 	if path != "" && !hasRows {
-		return nil, fmt.Errorf("%w: %s", vos.ErrNotFound, path)
+		return nil, fmt.Errorf("%w: %s", types.ErrNotFound, path)
 	}
 
 	return entries, nil
@@ -268,15 +268,15 @@ func (fs *SQLiteFS) Open(_ context.Context, path string) (io.ReadCloser, error) 
 	`, path).Scan(&content, &isDir, &permInt)
 
 	if err == sql.ErrNoRows {
-		return nil, fmt.Errorf("%w: %s", vos.ErrNotFound, path)
+		return nil, fmt.Errorf("%w: %s", types.ErrNotFound, path)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("open error: %w", err)
 	}
 
-	perm := vos.Perm(permInt)
+	perm := types.Perm(permInt)
 	if !perm.CanRead() {
-		return nil, fmt.Errorf("%w: %s", vos.ErrNotReadable, path)
+		return nil, fmt.Errorf("%w: %s", types.ErrNotReadable, path)
 	}
 
 	return io.NopCloser(newBytesReader(content)), nil
@@ -307,7 +307,7 @@ func (r *bytesReader) Read(p []byte) (n int, err error) {
 
 func (fs *SQLiteFS) Write(_ context.Context, path string, r io.Reader) error {
 	if !fs.perm.CanWrite() {
-		return fmt.Errorf("%w: %s", vos.ErrNotWritable, path)
+		return fmt.Errorf("%w: %s", types.ErrNotWritable, path)
 	}
 
 	content, err := io.ReadAll(r)
@@ -368,7 +368,7 @@ func (fs *SQLiteFS) Delete(_ context.Context, path string) error {
 		`, checkPath).Scan(&count)
 
 		if err != nil || count == 0 {
-			return fmt.Errorf("%w: %s", vos.ErrNotFound, path)
+			return fmt.Errorf("%w: %s", types.ErrNotFound, path)
 		}
 	}
 
@@ -381,7 +381,7 @@ func (fs *SQLiteFS) Delete(_ context.Context, path string) error {
 	return err
 }
 
-// MountInfo implements vos.MountInfoProvider.
+// MountInfo implements types.MountInfoProvider.
 func (fs *SQLiteFS) MountInfo() (string, string) {
 	return "sqlitefs", fs.dbPath
 }

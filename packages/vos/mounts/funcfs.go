@@ -7,14 +7,14 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/jackfish212/jackfish/vos"
+	"github.com/jackfish212/jackfish/vos/types"
 )
 
 // Compile-time interface checks.
 var (
-	_ vos.Provider   = (*FuncFS)(nil)
-	_ vos.Readable   = (*FuncFS)(nil)
-	_ vos.Executable = (*FuncFS)(nil)
+	_ types.Provider   = (*FuncFS)(nil)
+	_ types.Readable   = (*FuncFS)(nil)
+	_ types.Executable = (*FuncFS)(nil)
 )
 
 // Func is the signature for functions that can be registered as binaries.
@@ -95,7 +95,7 @@ func (fs *FuncFS) UnregisterFunc(name string) bool {
 // Provider (Stat + List)
 // ---------------------------------------------------------------------------
 
-func (fs *FuncFS) Stat(_ context.Context, path string) (*vos.Entry, error) {
+func (fs *FuncFS) Stat(_ context.Context, path string) (*types.Entry, error) {
 	fs.mu.RLock()
 	defer fs.mu.RUnlock()
 
@@ -103,12 +103,12 @@ func (fs *FuncFS) Stat(_ context.Context, path string) (*vos.Entry, error) {
 
 	// Root of mount.
 	if path == "" {
-		return &vos.Entry{Name: "/", Path: "", IsDir: true, Perm: vos.PermRX}, nil
+		return &types.Entry{Name: "/", Path: "", IsDir: true, Perm: types.PermRX}, nil
 	}
 
 	entry, ok := fs.funcs[path]
 	if !ok {
-		return nil, fmt.Errorf("%w: %s", vos.ErrNotFound, path)
+		return nil, fmt.Errorf("%w: %s", types.ErrNotFound, path)
 	}
 
 	meta := map[string]string{
@@ -119,23 +119,23 @@ func (fs *FuncFS) Stat(_ context.Context, path string) (*vos.Entry, error) {
 		meta["usage"] = entry.meta.Usage
 	}
 
-	return &vos.Entry{
+	return &types.Entry{
 		Name: path,
 		Path: path,
-		Perm: vos.PermRX,
+		Perm: types.PermRX,
 		Meta: meta,
 	}, nil
 }
 
-func (fs *FuncFS) List(_ context.Context, path string, _ vos.ListOpts) ([]vos.Entry, error) {
+func (fs *FuncFS) List(_ context.Context, path string, _ types.ListOpts) ([]types.Entry, error) {
 	fs.mu.RLock()
 	defer fs.mu.RUnlock()
 
 	if normPath(path) != "" {
-		return nil, fmt.Errorf("%w: %s", vos.ErrNotDir, path)
+		return nil, fmt.Errorf("%w: %s", types.ErrNotDir, path)
 	}
 
-	var entries []vos.Entry
+	var entries []types.Entry
 	for name, entry := range fs.funcs {
 		meta := map[string]string{
 			"kind":        "func",
@@ -145,10 +145,10 @@ func (fs *FuncFS) List(_ context.Context, path string, _ vos.ListOpts) ([]vos.En
 			meta["usage"] = entry.meta.Usage
 		}
 
-		entries = append(entries, vos.Entry{
+		entries = append(entries, types.Entry{
 			Name: name,
 			Path: name,
-			Perm: vos.PermRX,
+			Perm: types.PermRX,
 			Meta: meta,
 		})
 	}
@@ -167,7 +167,7 @@ func (fs *FuncFS) Open(_ context.Context, path string) (io.ReadCloser, error) {
 	path = normPath(path)
 	entry, ok := fs.funcs[path]
 	if !ok {
-		return nil, fmt.Errorf("%w: %s", vos.ErrNotFound, path)
+		return nil, fmt.Errorf("%w: %s", types.ErrNotFound, path)
 	}
 
 	help := fs.formatHelp(path, entry)
@@ -197,7 +197,7 @@ func (fs *FuncFS) Exec(ctx context.Context, path string, args []string, stdin io
 	path = normPath(path)
 	entry, ok := fs.funcs[path]
 	if !ok {
-		return nil, fmt.Errorf("%w: %s", vos.ErrNotExecutable, path)
+		return nil, fmt.Errorf("%w: %s", types.ErrNotExecutable, path)
 	}
 
 	// Prefer streaming ExecFunc if registered
@@ -234,7 +234,7 @@ func (e ErrFuncFailed) Error() string {
 	return string(e)
 }
 
-// MountInfo implements vos.MountInfoProvider.
+// MountInfo implements types.MountInfoProvider.
 func (fs *FuncFS) MountInfo() (string, string) {
 	return "funcfs", "functions"
 }

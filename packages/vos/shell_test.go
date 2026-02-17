@@ -464,24 +464,6 @@ func TestTokenize(t *testing.T) {
 	}
 }
 
-// TestShellWithExecutableProvider 验证用户执行可执行程序的场景。
-// 用户故事：用户想要执行某些程序或工具，并查看它们的输出结果。
-func TestShellWithExecutableProvider(t *testing.T) {
-	t.Skip("requires builtins; see shell_external_test.go")
-}
-
-// TestShellComplexPaths 验证用户在深层目录结构中操作文件的场景。
-// 用户故事：用户需要在多层嵌套的目录中切换、读取文件，系统应该正确处理复杂的路径。
-func TestShellComplexPaths(t *testing.T) {
-	t.Skip("requires builtins; see shell_external_test.go")
-}
-
-// TestShellStreamingPipe 验证用户使用流式管道操作的场景。
-// 用户故事：用户希望将一个命令的输出流式传递给另一个命令，无需等待上游命令完全执行完毕。
-func TestShellStreamingPipe(t *testing.T) {
-	t.Skip("requires builtins; see shell_external_test.go")
-}
-
 // mockStreamExecProvider is a test provider that supports streaming execution.
 // It reads from stdin and transforms the content using transformFunc.
 type mockStreamExecProvider struct {
@@ -522,4 +504,3 @@ func (r *trackingReader) Read(p []byte) (n int, err error) {
 	copy(p, r.data)
 	return len(r.data), io.EOF
 }
-

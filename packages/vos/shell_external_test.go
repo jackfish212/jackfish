@@ -7,16 +7,16 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackfish212/jackfish/vlinux/builtins"
 	vos "github.com/jackfish212/jackfish/vos"
-	// Import builtins to trigger its init(), which auto-registers with vos.New()
-	_ "github.com/jackfish212/jackfish/vos/builtins"
 	"github.com/jackfish212/jackfish/vos/mounts"
 )
 
 // TestShellExecuteWithBuiltins 验证用户在 Shell 中执行各种命令（builtins 在 New() 时自动注册）。
 func TestShellExecuteWithBuiltins(t *testing.T) {
 	ctx := context.Background()
-	v := vos.New()
+	v, _ := vos.StartVOS()
+	builtins.RegisterBuiltins(v, "/bin")
 	mem := mounts.NewMemFS(vos.PermRW)
 	mem.AddFile("test.txt", []byte("hello world"), vos.PermRO)
 	if err := v.Mount("/mem", mem); err != nil {
@@ -95,7 +95,8 @@ func TestShellExecuteWithBuiltins(t *testing.T) {
 // TestShellExecuteErrorsWithBuiltins 验证命令错误场景。
 func TestShellExecuteErrorsWithBuiltins(t *testing.T) {
 	ctx := context.Background()
-	v := vos.New()
+	v, _ := vos.StartVOS()
+	builtins.RegisterBuiltins(v, "/bin")
 	s := v.Shell("root")
 
 	t.Run("用户忘记指定要读取的文件路径", func(t *testing.T) {
@@ -126,7 +127,8 @@ func TestShellExecuteErrorsWithBuiltins(t *testing.T) {
 // TestShellWriteWithBuiltins 验证写入命令。
 func TestShellWriteWithBuiltins(t *testing.T) {
 	ctx := context.Background()
-	v := vos.New()
+	v, _ := vos.StartVOS()
+	builtins.RegisterBuiltins(v, "/bin")
 	mem := mounts.NewMemFS(vos.PermRW)
 	if err := v.Mount("/mem", mem); err != nil {
 		t.Fatal(err)
@@ -151,7 +153,8 @@ func TestShellWriteWithBuiltins(t *testing.T) {
 // TestShellPipeWithBuiltins 验证管道。
 func TestShellPipeWithBuiltins(t *testing.T) {
 	ctx := context.Background()
-	v := vos.New()
+	v, _ := vos.StartVOS()
+	builtins.RegisterBuiltins(v, "/bin")
 	mem := mounts.NewMemFS(vos.PermRW)
 	mem.AddFile("data.txt", []byte("hello"), vos.PermRO)
 	if err := v.Mount("/mem", mem); err != nil {
@@ -171,7 +174,8 @@ func TestShellPipeWithBuiltins(t *testing.T) {
 // TestShellCdWithBuiltins 验证 cd/pwd（shell 内置）。
 func TestShellCdWithBuiltins(t *testing.T) {
 	ctx := context.Background()
-	v := vos.New()
+	v, _ := vos.StartVOS()
+	builtins.RegisterBuiltins(v, "/bin")
 	mem := mounts.NewMemFS(vos.PermRW)
 	if err := v.Mount("/mem", mem); err != nil {
 		t.Fatal(err)
@@ -196,7 +200,8 @@ func TestShellCdWithBuiltins(t *testing.T) {
 // 用户故事：用户希望 ls 显示简洁文件名，ls -l 显示详细信息（权限、大小等）。
 func TestShellLsFormat(t *testing.T) {
 	ctx := context.Background()
-	v := vos.New()
+	v, _ := vos.StartVOS()
+	builtins.RegisterBuiltins(v, "/bin")
 	mem := mounts.NewMemFS(vos.PermRW)
 	mem.AddFile("test.txt", []byte("hello"), vos.PermRO)
 	mem.AddFile(".hidden", []byte("secret"), vos.PermRO)
@@ -259,7 +264,8 @@ func TestShellLsFormat(t *testing.T) {
 // 用户故事：用户希望 ls 命令能够识别常见的 -l 和 -a 标志，但暂时只解析不改变行为。
 func TestShellLsWithFlags(t *testing.T) {
 	ctx := context.Background()
-	v := vos.New()
+	v, _ := vos.StartVOS()
+	builtins.RegisterBuiltins(v, "/bin")
 	mem := mounts.NewMemFS(vos.PermRW)
 	mem.AddFile("test.txt", []byte("hello"), vos.PermRO)
 	if err := v.Mount("/mem", mem); err != nil {
@@ -326,7 +332,8 @@ func TestShellLsWithFlags(t *testing.T) {
 // 用户故事：用户希望将命令的输出重定向到文件中，支持覆盖(>)和追加(>>)两种模式。
 func TestShellRedirection(t *testing.T) {
 	ctx := context.Background()
-	v := vos.New()
+	v, _ := vos.StartVOS()
+	builtins.RegisterBuiltins(v, "/bin")
 	mem := mounts.NewMemFS(vos.PermRW)
 	mem.AddFile("source.txt", []byte("hello world"), vos.PermRO)
 	if err := v.Mount("/mem", mem); err != nil {
@@ -409,7 +416,8 @@ func TestShellRedirection(t *testing.T) {
 // 用户故事：用户希望使用 && (AND) 和 || (OR) 操作符来控制命令执行流程。
 func TestShellLogicalOps(t *testing.T) {
 	ctx := context.Background()
-	v := vos.New()
+	v, _ := vos.StartVOS()
+	builtins.RegisterBuiltins(v, "/bin")
 	mem := mounts.NewMemFS(vos.PermRW)
 	mem.AddFile("existing.txt", []byte("file exists"), vos.PermRO)
 	if err := v.Mount("/mem", mem); err != nil {
@@ -518,7 +526,8 @@ func TestShellLogicalOps(t *testing.T) {
 // 用户故事：用户希望使用 {} 将多个命令组合在一起作为一个单元执行，统一处理重定向。
 func TestShellCommandGroup(t *testing.T) {
 	ctx := context.Background()
-	v := vos.New()
+	v, _ := vos.StartVOS()
+	builtins.RegisterBuiltins(v, "/bin")
 	mem := mounts.NewMemFS(vos.PermRW)
 	mem.AddFile("source.txt", []byte("hello"), vos.PermRO)
 	if err := v.Mount("/mem", mem); err != nil {
@@ -611,7 +620,8 @@ func TestShellCommandGroup(t *testing.T) {
 // 用户故事：用户希望查找某个命令在 PATH 中的完整路径。
 func TestShellWhich(t *testing.T) {
 	ctx := context.Background()
-	v := vos.New()
+	v, _ := vos.StartVOS()
+	builtins.RegisterBuiltins(v, "/bin")
 	s := v.Shell("root")
 
 	t.Run("用户查找内置命令ls的路径", func(t *testing.T) {
@@ -683,7 +693,8 @@ func TestShellWhich(t *testing.T) {
 // 用户故事：用户想要在目录树中查找特定名称或类型的文件。
 func TestShellFindWithBuiltins(t *testing.T) {
 	ctx := context.Background()
-	v := vos.New()
+	v, _ := vos.StartVOS()
+	builtins.RegisterBuiltins(v, "/bin")
 	mem := mounts.NewMemFS(vos.PermRW)
 	// Create directory structure:
 	// /mem/

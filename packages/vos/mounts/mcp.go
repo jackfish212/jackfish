@@ -7,7 +7,7 @@ import (
 	"io"
 	"strings"
 
-	"github.com/jackfish212/jackfish/vos"
+	"github.com/jackfish212/jackfish/vos/types"
 )
 
 // ---------------------------------------------------------------------------
@@ -65,10 +65,10 @@ type MCPPrompt struct {
 
 // Compile-time interface checks.
 var (
-	_ vos.Provider   = (*MCPToolProvider)(nil)
-	_ vos.Readable   = (*MCPToolProvider)(nil)
-	_ vos.Executable = (*MCPToolProvider)(nil)
-	_ vos.Searchable = (*MCPToolProvider)(nil)
+	_ types.Provider   = (*MCPToolProvider)(nil)
+	_ types.Readable   = (*MCPToolProvider)(nil)
+	_ types.Executable = (*MCPToolProvider)(nil)
+	_ types.Searchable = (*MCPToolProvider)(nil)
 )
 
 // MCPToolProvider exposes MCP tools and prompts as executable entries.
@@ -119,7 +119,7 @@ func (p *MCPToolProvider) ensureLoaded(ctx context.Context) error {
 
 // --- Provider (Stat + List) ------------------------------------------------
 
-func (p *MCPToolProvider) Stat(ctx context.Context, path string) (*vos.Entry, error) {
+func (p *MCPToolProvider) Stat(ctx context.Context, path string) (*types.Entry, error) {
 	if err := p.ensureLoaded(ctx); err != nil {
 		return nil, err
 	}
@@ -128,16 +128,16 @@ func (p *MCPToolProvider) Stat(ctx context.Context, path string) (*vos.Entry, er
 
 	// Root of mount.
 	if path == "" {
-		return &vos.Entry{Name: "/", Path: "", IsDir: true, Perm: vos.PermRX}, nil
+		return &types.Entry{Name: "/", Path: "", IsDir: true, Perm: types.PermRX}, nil
 	}
 
 	// Tools.
 	for _, t := range p.tools {
 		if cliName(t.Name) == path {
-			return &vos.Entry{
+			return &types.Entry{
 				Name: cliName(t.Name),
 				Path: path,
-				Perm: vos.PermRX,
+				Perm: types.PermRX,
 				Meta: map[string]string{"kind": "tool", "description": t.Description},
 			}, nil
 		}
@@ -146,43 +146,43 @@ func (p *MCPToolProvider) Stat(ctx context.Context, path string) (*vos.Entry, er
 	// Prompts.
 	for _, pr := range p.prompts {
 		if cliName(pr.Name) == path {
-			return &vos.Entry{
+			return &types.Entry{
 				Name: cliName(pr.Name),
 				Path: path,
-				Perm: vos.PermRX,
+				Perm: types.PermRX,
 				Meta: map[string]string{"kind": "prompt", "description": pr.Description},
 			}, nil
 		}
 	}
 
-	return nil, fmt.Errorf("%w: %s", vos.ErrNotFound, path)
+	return nil, fmt.Errorf("%w: %s", types.ErrNotFound, path)
 }
 
-func (p *MCPToolProvider) List(ctx context.Context, path string, _ vos.ListOpts) ([]vos.Entry, error) {
+func (p *MCPToolProvider) List(ctx context.Context, path string, _ types.ListOpts) ([]types.Entry, error) {
 	if err := p.ensureLoaded(ctx); err != nil {
 		return nil, err
 	}
 
 	if normPath(path) != "" {
-		return nil, fmt.Errorf("%w: %s", vos.ErrNotDir, path)
+		return nil, fmt.Errorf("%w: %s", types.ErrNotDir, path)
 	}
 
-	var entries []vos.Entry
+	var entries []types.Entry
 
 	for _, t := range p.tools {
-		entries = append(entries, vos.Entry{
+		entries = append(entries, types.Entry{
 			Name: cliName(t.Name),
 			Path: cliName(t.Name),
-			Perm: vos.PermRX,
+			Perm: types.PermRX,
 			Meta: map[string]string{"kind": "tool", "description": t.Description},
 		})
 	}
 
 	for _, pr := range p.prompts {
-		entries = append(entries, vos.Entry{
+		entries = append(entries, types.Entry{
 			Name: cliName(pr.Name),
 			Path: cliName(pr.Name),
-			Perm: vos.PermRX,
+			Perm: types.PermRX,
 			Meta: map[string]string{"kind": "prompt", "description": pr.Description},
 		})
 	}
@@ -213,7 +213,7 @@ func (p *MCPToolProvider) Open(ctx context.Context, path string) (io.ReadCloser,
 		}
 	}
 
-	return nil, fmt.Errorf("%w: %s", vos.ErrNotFound, path)
+	return nil, fmt.Errorf("%w: %s", types.ErrNotFound, path)
 }
 
 // --- Executable (Exec → call tool/prompt) ----------------------------------
@@ -281,24 +281,24 @@ func (p *MCPToolProvider) Exec(ctx context.Context, path string, args []string, 
 		return io.NopCloser(strings.NewReader(output + "\n")), nil
 	}
 
-	return nil, fmt.Errorf("%w: %s", vos.ErrNotExecutable, path)
+	return nil, fmt.Errorf("%w: %s", types.ErrNotExecutable, path)
 }
 
 // --- Searchable ------------------------------------------------------------
 
-func (p *MCPToolProvider) Search(ctx context.Context, query string, _ vos.SearchOpts) ([]vos.SearchResult, error) {
+func (p *MCPToolProvider) Search(ctx context.Context, query string, _ types.SearchOpts) ([]types.SearchResult, error) {
 	if err := p.ensureLoaded(ctx); err != nil {
 		return nil, err
 	}
 
 	lowerQuery := strings.ToLower(query)
-	var results []vos.SearchResult
+	var results []types.SearchResult
 
 	for _, t := range p.tools {
 		if strings.Contains(strings.ToLower(t.Name), lowerQuery) ||
 			strings.Contains(strings.ToLower(t.Description), lowerQuery) {
-			results = append(results, vos.SearchResult{
-				Entry:   vos.Entry{Name: cliName(t.Name), Path: cliName(t.Name), Perm: vos.PermRX, Meta: map[string]string{"kind": "tool"}},
+			results = append(results, types.SearchResult{
+				Entry:   types.Entry{Name: cliName(t.Name), Path: cliName(t.Name), Perm: types.PermRX, Meta: map[string]string{"kind": "tool"}},
 				Snippet: t.Description,
 				Score:   1.0,
 			})
@@ -308,8 +308,8 @@ func (p *MCPToolProvider) Search(ctx context.Context, query string, _ vos.Search
 	for _, pr := range p.prompts {
 		if strings.Contains(strings.ToLower(pr.Name), lowerQuery) ||
 			strings.Contains(strings.ToLower(pr.Description), lowerQuery) {
-			results = append(results, vos.SearchResult{
-				Entry:   vos.Entry{Name: cliName(pr.Name), Path: cliName(pr.Name), Perm: vos.PermRX, Meta: map[string]string{"kind": "prompt"}},
+			results = append(results, types.SearchResult{
+				Entry:   types.Entry{Name: cliName(pr.Name), Path: cliName(pr.Name), Perm: types.PermRX, Meta: map[string]string{"kind": "prompt"}},
 				Snippet: pr.Description,
 				Score:   0.9,
 			})
@@ -325,9 +325,9 @@ func (p *MCPToolProvider) Search(ctx context.Context, query string, _ vos.Search
 
 // Compile-time interface checks.
 var (
-	_ vos.Provider   = (*MCPResourceProvider)(nil)
-	_ vos.Readable   = (*MCPResourceProvider)(nil)
-	_ vos.Searchable = (*MCPResourceProvider)(nil)
+	_ types.Provider   = (*MCPResourceProvider)(nil)
+	_ types.Readable   = (*MCPResourceProvider)(nil)
+	_ types.Searchable = (*MCPResourceProvider)(nil)
 )
 
 // MCPResourceProvider exposes MCP resources as readable file entries (r--).
@@ -364,7 +364,7 @@ func (p *MCPResourceProvider) ensureLoaded(ctx context.Context) error {
 
 // --- Provider (Stat + List) ------------------------------------------------
 
-func (p *MCPResourceProvider) Stat(ctx context.Context, path string) (*vos.Entry, error) {
+func (p *MCPResourceProvider) Stat(ctx context.Context, path string) (*types.Entry, error) {
 	if err := p.ensureLoaded(ctx); err != nil {
 		return nil, err
 	}
@@ -372,39 +372,39 @@ func (p *MCPResourceProvider) Stat(ctx context.Context, path string) (*vos.Entry
 	path = normPath(path)
 
 	if path == "" {
-		return &vos.Entry{Name: "/", Path: "", IsDir: true, Perm: vos.PermRX}, nil
+		return &types.Entry{Name: "/", Path: "", IsDir: true, Perm: types.PermRX}, nil
 	}
 
 	for _, r := range p.resources {
 		if resourceFileName(r) == path {
-			return &vos.Entry{
+			return &types.Entry{
 				Name:     resourceFileName(r),
 				Path:     path,
-				Perm:     vos.PermRO,
+				Perm:     types.PermRO,
 				MimeType: r.MimeType,
 				Meta:     map[string]string{"kind": "resource", "uri": r.URI, "description": r.Description},
 			}, nil
 		}
 	}
 
-	return nil, fmt.Errorf("%w: %s", vos.ErrNotFound, path)
+	return nil, fmt.Errorf("%w: %s", types.ErrNotFound, path)
 }
 
-func (p *MCPResourceProvider) List(ctx context.Context, path string, _ vos.ListOpts) ([]vos.Entry, error) {
+func (p *MCPResourceProvider) List(ctx context.Context, path string, _ types.ListOpts) ([]types.Entry, error) {
 	if err := p.ensureLoaded(ctx); err != nil {
 		return nil, err
 	}
 
 	if normPath(path) != "" {
-		return nil, fmt.Errorf("%w: %s", vos.ErrNotDir, path)
+		return nil, fmt.Errorf("%w: %s", types.ErrNotDir, path)
 	}
 
-	var entries []vos.Entry
+	var entries []types.Entry
 	for _, r := range p.resources {
-		entries = append(entries, vos.Entry{
+		entries = append(entries, types.Entry{
 			Name:     resourceFileName(r),
 			Path:     resourceFileName(r),
-			Perm:     vos.PermRO,
+			Perm:     types.PermRO,
 			MimeType: r.MimeType,
 			Meta:     map[string]string{"kind": "resource", "uri": r.URI},
 		})
@@ -431,24 +431,24 @@ func (p *MCPResourceProvider) Open(ctx context.Context, path string) (io.ReadClo
 		}
 	}
 
-	return nil, fmt.Errorf("%w: %s", vos.ErrNotFound, path)
+	return nil, fmt.Errorf("%w: %s", types.ErrNotFound, path)
 }
 
 // --- Searchable ------------------------------------------------------------
 
-func (p *MCPResourceProvider) Search(ctx context.Context, query string, _ vos.SearchOpts) ([]vos.SearchResult, error) {
+func (p *MCPResourceProvider) Search(ctx context.Context, query string, _ types.SearchOpts) ([]types.SearchResult, error) {
 	if err := p.ensureLoaded(ctx); err != nil {
 		return nil, err
 	}
 
 	lowerQuery := strings.ToLower(query)
-	var results []vos.SearchResult
+	var results []types.SearchResult
 
 	for _, r := range p.resources {
 		if strings.Contains(strings.ToLower(r.Name), lowerQuery) ||
 			strings.Contains(strings.ToLower(r.Description), lowerQuery) {
-			results = append(results, vos.SearchResult{
-				Entry:   vos.Entry{Name: resourceFileName(r), Path: resourceFileName(r), Perm: vos.PermRO, Meta: map[string]string{"kind": "resource"}},
+			results = append(results, types.SearchResult{
+				Entry:   types.Entry{Name: resourceFileName(r), Path: resourceFileName(r), Perm: types.PermRO, Meta: map[string]string{"kind": "resource"}},
 				Snippet: r.Description,
 				Score:   0.8,
 			})
@@ -471,7 +471,7 @@ func (p *MCPResourceProvider) Search(ctx context.Context, query string, _ vos.Se
 //	// creates:
 //	//   /github/tools   → MCPToolProvider  (tools + prompts, r-x)
 //	//   /github/data    → MCPResourceProvider (resources, r--)
-func MountMCP(v interface{ Mount(string, vos.Provider) error }, basePath string, client MCPClient) error {
+func MountMCP(v interface{ Mount(string, types.Provider) error }, basePath string, client MCPClient) error {
 	if err := v.Mount(basePath+"/tools", NewMCPToolProvider(client)); err != nil {
 		return err
 	}
@@ -632,12 +632,12 @@ func ParseCLIArgs(args []string, schema map[string]any) (map[string]any, error) 
 	return result, nil
 }
 
-// MountInfo implements vos.MountInfoProvider.
+// MountInfo implements types.MountInfoProvider.
 func (p *MCPToolProvider) MountInfo() (string, string) {
 	return "mcp", "MCP tools"
 }
 
-// MountInfo implements vos.MountInfoProvider.
+// MountInfo implements types.MountInfoProvider.
 func (p *MCPResourceProvider) MountInfo() (string, string) {
 	return "mcp", "MCP resources"
 }

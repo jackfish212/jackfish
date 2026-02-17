@@ -8,15 +8,15 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/jackfish212/jackfish/vos"
+	"github.com/jackfish212/jackfish/vos/types"
 )
 
 // Compile-time interface checks.
 var (
-	_ vos.Provider   = (*LocalFS)(nil)
-	_ vos.Readable   = (*LocalFS)(nil)
-	_ vos.Writable   = (*LocalFS)(nil)
-	_ vos.Searchable = (*LocalFS)(nil)
+	_ types.Provider   = (*LocalFS)(nil)
+	_ types.Readable   = (*LocalFS)(nil)
+	_ types.Writable   = (*LocalFS)(nil)
+	_ types.Searchable = (*LocalFS)(nil)
 )
 
 // LocalFS mounts a host directory into VOS as a read-only or read-write
@@ -24,14 +24,14 @@ var (
 //
 // Example:
 //
-//	mounts.NewLocalFS("D:/documents", vos.PermRO)
+//	mounts.NewLocalFS("D:/documents", types.PermRO)
 type LocalFS struct {
 	root string
-	perm vos.Perm
+	perm types.Perm
 }
 
 // NewLocalFS creates a local filesystem mount rooted at the given host path.
-func NewLocalFS(root string, perm vos.Perm) *LocalFS {
+func NewLocalFS(root string, perm types.Perm) *LocalFS {
 	return &LocalFS{root: filepath.Clean(root), perm: perm}
 }
 
@@ -47,29 +47,29 @@ func (fs *LocalFS) hostPath(vosPath string) string {
 // Provider (Stat + List)
 // ---------------------------------------------------------------------------
 
-func (fs *LocalFS) Stat(_ context.Context, path string) (*vos.Entry, error) {
+func (fs *LocalFS) Stat(_ context.Context, path string) (*types.Entry, error) {
 	hp := fs.hostPath(path)
 	info, err := os.Stat(hp)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, fmt.Errorf("%w: %s", vos.ErrNotFound, path)
+			return nil, fmt.Errorf("%w: %s", types.ErrNotFound, path)
 		}
 		return nil, err
 	}
 	return fs.infoToEntry(path, info), nil
 }
 
-func (fs *LocalFS) List(_ context.Context, path string, _ vos.ListOpts) ([]vos.Entry, error) {
+func (fs *LocalFS) List(_ context.Context, path string, _ types.ListOpts) ([]types.Entry, error) {
 	hp := fs.hostPath(path)
 	dirEntries, err := os.ReadDir(hp)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, fmt.Errorf("%w: %s", vos.ErrNotFound, path)
+			return nil, fmt.Errorf("%w: %s", types.ErrNotFound, path)
 		}
 		return nil, err
 	}
 
-	entries := make([]vos.Entry, 0, len(dirEntries))
+	entries := make([]types.Entry, 0, len(dirEntries))
 	for _, de := range dirEntries {
 		info, infoErr := de.Info()
 		if infoErr != nil {
@@ -90,7 +90,7 @@ func (fs *LocalFS) List(_ context.Context, path string, _ vos.ListOpts) ([]vos.E
 
 func (fs *LocalFS) Open(_ context.Context, path string) (io.ReadCloser, error) {
 	if !fs.perm.CanRead() {
-		return nil, fmt.Errorf("%w: %s", vos.ErrNotReadable, path)
+		return nil, fmt.Errorf("%w: %s", types.ErrNotReadable, path)
 	}
 	hp := fs.hostPath(path)
 	return os.Open(hp)
@@ -102,7 +102,7 @@ func (fs *LocalFS) Open(_ context.Context, path string) (io.ReadCloser, error) {
 
 func (fs *LocalFS) Write(_ context.Context, path string, r io.Reader) error {
 	if !fs.perm.CanWrite() {
-		return fmt.Errorf("%w: %s", vos.ErrNotWritable, path)
+		return fmt.Errorf("%w: %s", types.ErrNotWritable, path)
 	}
 	hp := fs.hostPath(path)
 
@@ -125,8 +125,8 @@ func (fs *LocalFS) Write(_ context.Context, path string, r io.Reader) error {
 // Searchable
 // ---------------------------------------------------------------------------
 
-func (fs *LocalFS) Search(_ context.Context, query string, opts vos.SearchOpts) ([]vos.SearchResult, error) {
-	var results []vos.SearchResult
+func (fs *LocalFS) Search(_ context.Context, query string, opts types.SearchOpts) ([]types.SearchResult, error) {
+	var results []types.SearchResult
 	root := fs.hostPath("")
 	lowerQuery := strings.ToLower(query)
 
@@ -142,7 +142,7 @@ func (fs *LocalFS) Search(_ context.Context, query string, opts vos.SearchOpts) 
 			if infoErr != nil {
 				return nil
 			}
-			results = append(results, vos.SearchResult{
+			results = append(results, types.SearchResult{
 				Entry: *fs.infoToEntry(relPath, info),
 				Score: 1.0,
 			})
@@ -161,12 +161,12 @@ func (fs *LocalFS) Search(_ context.Context, query string, opts vos.SearchOpts) 
 // helpers
 // ---------------------------------------------------------------------------
 
-func (fs *LocalFS) infoToEntry(vosPath string, info os.FileInfo) *vos.Entry {
+func (fs *LocalFS) infoToEntry(vosPath string, info os.FileInfo) *types.Entry {
 	perm := fs.perm
 	if info.IsDir() && perm.CanRead() {
-		perm = perm | vos.PermExec // exec on dir = can traverse
+		perm = perm | types.PermExec // exec on dir = can traverse
 	}
-	return &vos.Entry{
+	return &types.Entry{
 		Name:     info.Name(),
 		Path:     vosPath,
 		IsDir:    info.IsDir(),
@@ -176,7 +176,7 @@ func (fs *LocalFS) infoToEntry(vosPath string, info os.FileInfo) *vos.Entry {
 	}
 }
 
-// MountInfo implements vos.MountInfoProvider.
+// MountInfo implements types.MountInfoProvider.
 func (fs *LocalFS) MountInfo() (string, string) {
 	return "localfs", fs.root
 }
