@@ -46,7 +46,18 @@ func builtinLs(v *vos.VirtualOS) mounts.ExecFunc {
 			}
 			entries, err := v.List(ctx, target, vos.ListOpts{})
 			if err != nil {
-				return nil, fmt.Errorf("ls: %w", err)
+				// If List fails, try to stat as a single file
+				if entry, statErr := v.Stat(ctx, target); statErr == nil {
+					entries = []vos.Entry{*entry}
+				} else {
+					return nil, fmt.Errorf("ls: %w", err)
+				}
+			}
+			// If entries is empty, try to stat as a single file (Linux behavior)
+			if len(entries) == 0 {
+				if entry, statErr := v.Stat(ctx, target); statErr == nil {
+					entries = []vos.Entry{*entry}
+				}
 			}
 			// Collect filtered entries first
 			var filteredEntries []vos.Entry
