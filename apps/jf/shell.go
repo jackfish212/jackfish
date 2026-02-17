@@ -4,15 +4,24 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"os"
-	"path/filepath"
-	"runtime"
 	"strings"
 
 	"github.com/jackfish212/jackfish/config"
 	vos "github.com/jackfish212/jackfish/vos"
 	"github.com/jackfish212/jackfish/vos/mounts"
 )
+
+func init() {
+	// 注册 /run 初始化回调：VOS 自动挂载 /run 后写入 profile
+	vos.RegisterBuiltinFSFunc(func(v *vos.VirtualOS) error {
+		// 向 /run 写入 profile 设置 PATH
+		err := v.Write(context.Background(), "/run/profile", strings.NewReader("export PATH=/bin:/sbin:/tools\n"))
+		if err != nil {
+			log.Printf("[Warning] Failed to write /run/profile: %v", err)
+		}
+		return nil
+	})
+}
 
 // getConfigDir 获取配置目录路径，返回 data_dir 路径
 func getConfigDir() string {
@@ -23,6 +32,7 @@ func getConfigDir() string {
 type ShellCommands struct {
 	v           *vos.VirtualOS
 	user        string
+	shell       *vos.Shell // 保存 shell 实例以保持状态（如 cd 后的目录）
 	agentMgr    *AgentManager
 	providerMgr *ProviderManager
 	cfg         *config.Config
@@ -46,12 +56,12 @@ func NewShellCommands(v *vos.VirtualOS, user string, vosHomePath string, agentMg
 	sc.registerAdminCommands()
 	v.Mount("/sbin", sc.sbin)
 
-	// 设置 Shell 环境
-	shell := v.Shell(user)
-	shell.Env.Set("PATH", "/bin:/sbin:/tools")
+	// 创建 Shell 实例并保存，以保持状态（如 cd 后的目录）
+	sc.shell = v.Shell(user)
+	sc.shell.Env.Set("PATH", "/bin:/sbin:/tools")
 	// 设置初始工作目录为用户 home 目录（使用 PWD，与内置命令保持一致）
 	if vosHomePath != "" {
-		shell.Env.Set("PWD", vosHomePath)
+		sc.shell.Env.Set("PWD", vosHomePath)
 	}
 
 	return sc
@@ -93,91 +103,6 @@ func (sc *ShellCommands) registerAdminCommands() {
 	})
 }
 
-// SetupShellVOS 设置用于 Shell 命令的 VOS
-// user 参数指定当前用户，函数会创建 /home/<user>/ 目录（如果不存在）
-// 返回 VOS 实例和 VOS 中的用户 home 路径（如 /home/main）
-func SetupShellVOS(user string) (*vos.VirtualOS, string, error) {
-	v := vos.New()
-
-	// VOS 中的用户 home 路径
-	vosHomePath := ""
-
-	// 检查/创建用户目录
-	if user != "" {
-		homeDir := filepath.Join(getConfigDir(), "home", user)
-		if _, err := os.Stat(homeDir); err != nil {
-			if os.IsNotExist(err) {
-				// 目录不存在，创建它
-				if err := os.MkdirAll(homeDir, 0755); err != nil {
-					return nil, "", fmt.Errorf("failed to create user home directory /home/%s/: %v", user, err)
-				}
-			} else {
-				return nil, "", fmt.Errorf("failed to access user home directory /home/%s/: %v", user, err)
-			}
-		}
-		vosHomePath = "/home/" + user
-	}
-
-	// 挂载文档目录（内存文件系统）
-	docs := mounts.NewMemFS(vos.PermRW)
-	docs.AddFile("readme.md", []byte(`# JF Shell 帮助
-
-JF 提供以下 Shell 命令：
-
-## 基础命令
-
-- !list_models: 列出所有可用模型
-- !list_agents: 列出所有 Agent
-- !switch_model <model_name>: 切换当前 Agent 使用的模型
-- !switch_agent <agent_name>: 切换当前 Channel 绑定的 Agent
-- !create_agent <name> <model>: 创建新 Agent
-- !bind_channel <chat_id> <agent_name>: 绑定 Channel 到 Agent（chat_id 如 oc_xxx）
-- !list_channels: 列出 Channel 绑定（格式：feishu:chat_id -> agent）
-
-## VOS 命令
-
-- ls [path]: 列出目录
-- read <path>: 读取文件
-- stat <path>: 查看文件信息
-- search <query>: 搜索文件
-- mount: 查看挂载点
-`), vos.PermRO)
-
-	v.Mount("/docs", docs)
-
-	// 挂载系统信息目录
-	system := mounts.NewMemFS(vos.PermRO)
-
-	// 挂载配置目录到 /etc（只读，符合 Linux 规范）
-	configDir := getConfigDir()
-	if _, err := os.Stat(configDir); err == nil {
-		v.Mount("/etc", mounts.NewLocalFS(configDir, vos.PermRO))
-	}
-
-	// 更新系统信息，包含配置路径
-	system.AddFile("version.txt", []byte(fmt.Sprintf(`JF Version 1.0.0
-Build: %s
-Go Version: %s
-Config Dir: %s
-`, "2024-02-15", runtime.Version(), configDir)), vos.PermRO)
-
-	v.Mount("/system", system)
-
-	// 挂载临时目录（可写）
-	tmp := mounts.NewMemFS(vos.PermRW)
-	v.Mount("/tmp", tmp)
-
-	// 挂载用户目录 data_dir/home/<user> 到 /home
-	if user != "" {
-		homeDir := filepath.Join(getConfigDir(), "home", user)
-		if _, err := os.Stat(homeDir); err == nil {
-			v.Mount("/home", mounts.NewLocalFS(homeDir, vos.PermRW))
-		}
-	}
-
-	return v, vosHomePath, nil
-}
-
 // ExecuteShellCommand 执行 Shell 命令
 // 会自动在 PATH (/bin, /sbin, /tools) 中查找命令
 func (sc *ShellCommands) ExecuteShellCommand(ctx context.Context, command string) string {
@@ -188,10 +113,9 @@ func (sc *ShellCommands) ExecuteShellCommand(ctx context.Context, command string
 }
 
 // executeVOSCommand 执行 VOS Shell 命令
+// 使用保存的 shell 实例以保持状态（如 cd 后的目录）
 func (sc *ShellCommands) executeVOSCommand(ctx context.Context, command string) string {
-	shell := sc.v.Shell(sc.user)
-	shell.Env.Set("PATH", "/bin:/sbin")
-	result := shell.Execute(ctx, command)
+	result := sc.shell.Execute(ctx, command)
 	if result.Code != 0 {
 		return fmt.Sprintf("Error (exit code %d): %s", result.Code, result.Output)
 	}

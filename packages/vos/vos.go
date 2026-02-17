@@ -19,12 +19,15 @@ type VirtualOS struct {
 // New creates a new VirtualOS instance.
 // Built-in commands are automatically registered at /bin if the builtins package
 // has been imported (which triggers its init() to register the callback).
+// Builtin filesystem (like /run) is also auto-registered if a registrar has been set.
 func New() *VirtualOS {
 	v := &VirtualOS{
 		mounts: NewMountTable(),
 	}
 	// Auto-register builtins - safe even if already mounted
 	_, _ = v.AutoRegisterBuiltins("/bin")
+	// Auto-register builtin filesystem (/run)
+	_, _ = v.AutoRegisterBuiltinFS()
 	return v
 }
 
