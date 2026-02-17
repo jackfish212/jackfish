@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackfish212/jackfish/vos"
 	"github.com/jackfish212/jackfish/vos/mounts"
@@ -22,6 +23,7 @@ func setupMemoEnv(t *testing.T) (*vos.VirtualOS, *vos.Shell) {
 	homeFS.AddDir("memory")
 	homeFS.AddDir("memory/daily")
 	homeFS.AddDir("memory/topics")
+	homeFS.AddDir("memory/sessions")
 	homeFS.AddFile("memory/facts.json", []byte("{}\n"), vos.PermRW)
 	v.Mount("/home/testbot", homeFS)
 
@@ -329,5 +331,148 @@ func TestMemo_用户故事_set_参数不足报错(t *testing.T) {
 	result := shell.Execute(ctx, "memo set onlykey")
 	if result.Code == 0 {
 		t.Error("memo set with only key should fail")
+	}
+}
+
+// ---------------------------------------------------------------------------
+// memo session — 对话历史
+// ---------------------------------------------------------------------------
+
+func TestMemo_用户故事_读取今日对话记录(t *testing.T) {
+	v, shell := setupMemoEnv(t)
+	ctx := context.Background()
+
+	// 模拟写入 session 日志（Agent.saveSessionLog 做的事）
+	today := time.Now().Format("2006-01-02")
+	sessPath := "/home/testbot/memory/sessions/" + today + ".md"
+	sessContent := "# Sessions " + today + "\n\n" +
+		"## [14:30]\n\n" +
+		"**User:** 你好，帮我看看天气\n\n" +
+		"**Assistant:** 今天天气不错，25度晴天。\n\n" +
+		"---\n\n" +
+		"## [15:00]\n\n" +
+		"**User:** 帮我写封邮件\n\n" +
+		"**Tools:** (1 calls)\n" +
+		"- `read /tools/email`\n\n" +
+		"**Assistant:** 邮件已发送。\n\n" +
+		"---\n\n"
+	v.Write(ctx, sessPath, strings.NewReader(sessContent))
+
+	// memo session 应读取今日对话
+	result := shell.Execute(ctx, "memo session")
+	if result.Code != 0 {
+		t.Fatalf("memo session failed: code=%d output=%s", result.Code, result.Output)
+	}
+	if !strings.Contains(result.Output, "14:30") {
+		t.Errorf("should contain session timestamp, got: %s", result.Output)
+	}
+	if !strings.Contains(result.Output, "帮我看看天气") {
+		t.Errorf("should contain user message, got: %s", result.Output)
+	}
+	if !strings.Contains(result.Output, "帮我写封邮件") {
+		t.Errorf("should contain second session, got: %s", result.Output)
+	}
+}
+
+func TestMemo_用户故事_读取指定日期对话(t *testing.T) {
+	v, shell := setupMemoEnv(t)
+	ctx := context.Background()
+
+	// 写入一个历史日期的 session
+	sessPath := "/home/testbot/memory/sessions/2026-01-15.md"
+	v.Write(ctx, sessPath, strings.NewReader("# Sessions 2026-01-15\n\n## [10:00]\n\n**User:** 旧的对话\n\n---\n\n"))
+
+	result := shell.Execute(ctx, "memo session 2026-01-15")
+	if result.Code != 0 {
+		t.Fatalf("memo session date failed: %s", result.Output)
+	}
+	if !strings.Contains(result.Output, "旧的对话") {
+		t.Errorf("should contain old session, got: %s", result.Output)
+	}
+}
+
+func TestMemo_用户故事_无对话时提示(t *testing.T) {
+	_, shell := setupMemoEnv(t)
+	ctx := context.Background()
+
+	result := shell.Execute(ctx, "memo session 2020-01-01")
+	if result.Code != 0 {
+		t.Fatalf("memo session empty failed: %s", result.Output)
+	}
+	if !strings.Contains(result.Output, "no sessions") {
+		t.Errorf("expected 'no sessions' hint, got: %s", result.Output)
+	}
+}
+
+func TestMemo_用户故事_列出对话日期(t *testing.T) {
+	v, shell := setupMemoEnv(t)
+	ctx := context.Background()
+
+	// 写入多个日期
+	v.Write(ctx, "/home/testbot/memory/sessions/2026-02-15.md", strings.NewReader("# Sessions\n"))
+	v.Write(ctx, "/home/testbot/memory/sessions/2026-02-16.md", strings.NewReader("# Sessions\n"))
+	v.Write(ctx, "/home/testbot/memory/sessions/2026-02-17.md", strings.NewReader("# Sessions\n"))
+
+	result := shell.Execute(ctx, "memo sessions")
+	if result.Code != 0 {
+		t.Fatalf("memo sessions failed: %s", result.Output)
+	}
+	if !strings.Contains(result.Output, "2026-02-15") || !strings.Contains(result.Output, "2026-02-17") {
+		t.Errorf("should list all dates, got: %s", result.Output)
+	}
+	if !strings.Contains(result.Output, "3 days") {
+		t.Errorf("should show count, got: %s", result.Output)
+	}
+}
+
+func TestMemo_用户故事_最近N天对话(t *testing.T) {
+	v, shell := setupMemoEnv(t)
+	ctx := context.Background()
+
+	// 写入今日 session
+	today := time.Now().Format("2006-01-02")
+	sessPath := "/home/testbot/memory/sessions/" + today + ".md"
+	v.Write(ctx, sessPath, strings.NewReader("# Sessions "+today+"\n\n## [10:00]\n\n**User:** 今天的对话\n\n---\n\n"))
+
+	result := shell.Execute(ctx, "memo session recent 3")
+	if result.Code != 0 {
+		t.Fatalf("memo session recent failed: %s", result.Output)
+	}
+	if !strings.Contains(result.Output, "今天的对话") {
+		t.Errorf("recent sessions should include today, got: %s", result.Output)
+	}
+}
+
+func TestMemo_用户故事_summary包含sessions统计(t *testing.T) {
+	v, shell := setupMemoEnv(t)
+	ctx := context.Background()
+
+	// 写入 session 数据
+	v.Write(ctx, "/home/testbot/memory/sessions/2026-02-17.md", strings.NewReader("# Sessions\n"))
+
+	result := shell.Execute(ctx, "memo summary")
+	if result.Code != 0 {
+		t.Fatalf("memo summary failed: %s", result.Output)
+	}
+	if !strings.Contains(result.Output, "Sessions:") {
+		t.Errorf("summary should contain 'Sessions:', got: %s", result.Output)
+	}
+}
+
+func TestMemo_用户故事_search搜索sessions内容(t *testing.T) {
+	v, shell := setupMemoEnv(t)
+	ctx := context.Background()
+
+	// 写入 session 包含特定关键词
+	today := time.Now().Format("2006-01-02")
+	sessPath := "/home/testbot/memory/sessions/" + today + ".md"
+	v.Write(ctx, sessPath, strings.NewReader("# Sessions\n\n## [10:00]\n\n**User:** 讨论了 Kubernetes 部署方案\n\n---\n\n"))
+
+	result := shell.Execute(ctx, "memo search Kubernetes")
+	if result.Code != 0 {
+		t.Fatalf("memo search sessions failed: %s", result.Output)
+	}
+	if !strings.Contains(result.Output, "Kubernetes") {
+		t.Errorf("search should find content in sessions, got: %s", result.Output)
 	}
 }
