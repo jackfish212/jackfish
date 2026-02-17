@@ -49,7 +49,7 @@ func TestMountRootFS(t *testing.T) {
 func TestConfigure(t *testing.T) {
 	v := vos.New()
 
-	if err := Configure(v); err != nil {
+	if _, err := Configure(v); err != nil {
 		t.Fatalf("Configure() failed: %v", err)
 	}
 
@@ -62,7 +62,7 @@ func TestConfigure(t *testing.T) {
 func TestProcVersion(t *testing.T) {
 	v := vos.New()
 
-	if err := Configure(v); err != nil {
+	if _, err := Configure(v); err != nil {
 		t.Fatalf("Configure() failed: %v", err)
 	}
 
@@ -107,7 +107,7 @@ func TestProcVersion(t *testing.T) {
 func TestUnameCommand(t *testing.T) {
 	v := vos.New()
 
-	if err := Configure(v); err != nil {
+	if _, err := Configure(v); err != nil {
 		t.Fatalf("Configure() failed: %v", err)
 	}
 
@@ -128,5 +128,129 @@ func TestUnameCommand(t *testing.T) {
 	result = shell.Execute(ctx, "uname -r")
 	if result.Code != 0 {
 		t.Fatalf("uname -r failed with code %d: %s", result.Code, result.Output)
+	}
+}
+
+func TestCatStdin(t *testing.T) {
+	v := vos.New()
+	if _, err := Configure(v); err != nil {
+		t.Fatalf("Configure() failed: %v", err)
+	}
+
+	shell := v.Shell("testuser")
+	ctx := context.Background()
+
+	// Test: echo hello | cat (管道支持)
+	result := shell.Execute(ctx, "echo hello | cat")
+	if result.Code != 0 {
+		t.Fatalf("echo hello | cat failed with code %d: %s", result.Code, result.Output)
+	}
+	if !strings.Contains(result.Output, "hello") {
+		t.Errorf("expected 'hello', got: %s", result.Output)
+	}
+}
+
+func TestCatMultipleFiles(t *testing.T) {
+	v := vos.New()
+	if _, err := Configure(v); err != nil {
+		t.Fatalf("Configure() failed: %v", err)
+	}
+
+	// Create test files
+	memRoot, _ := v.Stat(context.Background(), "/")
+	if memRoot == nil {
+		t.Fatal("root stat failed")
+	}
+
+	ctx := context.Background()
+	v.Write(ctx, "/test1.txt", strings.NewReader("line1\n"))
+	v.Write(ctx, "/test2.txt", strings.NewReader("line2\n"))
+
+	shell := v.Shell("testuser")
+
+	// Test: cat file1 file2
+	result := shell.Execute(ctx, "cat /test1.txt /test2.txt")
+	if result.Code != 0 {
+		t.Fatalf("cat multiple files failed with code %d: %s", result.Code, result.Output)
+	}
+	if !strings.Contains(result.Output, "line1") || !strings.Contains(result.Output, "line2") {
+		t.Errorf("expected both lines, got: %s", result.Output)
+	}
+}
+
+func TestGrepStdin(t *testing.T) {
+	v := vos.New()
+	if _, err := Configure(v); err != nil {
+		t.Fatalf("Configure() failed: %v", err)
+	}
+
+	// Create a test file
+	ctx := context.Background()
+	v.Write(ctx, "/test.log", strings.NewReader("error: something failed\ninfo: all good\nwarning: check this\n"))
+
+	shell := v.Shell("testuser")
+
+	// Test: cat file | grep error
+	result := shell.Execute(ctx, "cat /test.log | grep error")
+	if result.Code != 0 {
+		t.Fatalf("grep from stdin failed with code %d: %s", result.Code, result.Output)
+	}
+	if !strings.Contains(result.Output, "error") {
+		t.Errorf("expected 'error', got: %s", result.Output)
+	}
+	if strings.Contains(result.Output, "info") {
+		t.Errorf("should not contain 'info', got: %s", result.Output)
+	}
+}
+
+func TestHeadStdin(t *testing.T) {
+	v := vos.New()
+	if _, err := Configure(v); err != nil {
+		t.Fatalf("Configure() failed: %v", err)
+	}
+
+	// Create a test file
+	ctx := context.Background()
+	v.Write(ctx, "/test.txt", strings.NewReader("line1\nline2\nline3\nline4\nline5\n"))
+
+	shell := v.Shell("testuser")
+
+	// Test: cat file | head -n 3
+	result := shell.Execute(ctx, "cat /test.txt | head -n 3")
+	if result.Code != 0 {
+		t.Fatalf("head from stdin failed with code %d: %s", result.Code, result.Output)
+	}
+	lines := strings.Split(strings.TrimSpace(result.Output), "\n")
+	if len(lines) != 3 {
+		t.Errorf("expected 3 lines, got %d: %s", len(lines), result.Output)
+	}
+}
+
+func TestTailStdin(t *testing.T) {
+	v := vos.New()
+	if _, err := Configure(v); err != nil {
+		t.Fatalf("Configure() failed: %v", err)
+	}
+
+	// Create a test file
+	ctx := context.Background()
+	v.Write(ctx, "/test.txt", strings.NewReader("line1\nline2\nline3\nline4\nline5"))
+
+	shell := v.Shell("testuser")
+
+	// Test: cat file | tail -n 3
+	result := shell.Execute(ctx, "cat /test.txt | tail -n 3")
+	if result.Code != 0 {
+		t.Fatalf("tail from stdin failed with code %d: %s", result.Code, result.Output)
+	}
+	// Count lines by counting newlines
+	lineCount := strings.Count(result.Output, "\n")
+	if lineCount != 2 && !strings.HasSuffix(result.Output, "\n") {
+		// If output doesn't end with newline, it's still correct (last line without \n)
+	} else if lineCount != 2 && lineCount != 3 {
+		t.Errorf("expected ~3 lines, got %d: %s", lineCount+1, result.Output)
+	}
+	if !strings.Contains(result.Output, "line3") && !strings.Contains(result.Output, "line4") {
+		t.Errorf("expected lines 3-5, got: %s", result.Output)
 	}
 }

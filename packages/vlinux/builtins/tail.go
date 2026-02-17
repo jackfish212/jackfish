@@ -14,7 +14,7 @@ import (
 
 // builtinTail creates an ExecFunc for the tail command.
 func builtinTail(v *vos.VirtualOS) mounts.ExecFunc {
-	return func(ctx context.Context, args []string, _ io.Reader) (io.ReadCloser, error) {
+	return func(ctx context.Context, args []string, stdin io.Reader) (io.ReadCloser, error) {
 		if hasFlag(args, "-h", "--help") {
 			return io.NopCloser(strings.NewReader(`tail — output the last part of files
 Usage: tail [OPTION]... [FILE]...
@@ -77,8 +77,40 @@ Examples:
 			}
 		}
 
+		// If no files specified, read from stdin
 		if len(files) == 0 {
-			return nil, fmt.Errorf("tail: missing file operand")
+			if stdin == nil {
+				return nil, fmt.Errorf("tail: missing file operand")
+			}
+			// Read from stdin
+			data, err := io.ReadAll(stdin)
+			if err != nil {
+				return nil, fmt.Errorf("tail: read error: %w", err)
+			}
+			content := string(data)
+			if bytes >= 0 {
+				// Byte mode: take last n bytes
+				start := int64(len(content)) - bytes
+				if start < 0 {
+					start = 0
+				}
+				content = content[start:]
+			} else {
+				// Line mode: take last n lines
+				allLines := strings.Split(content, "\n")
+				start := len(allLines) - lines
+				if start < 0 {
+					start = 0
+				}
+				lastLines := allLines[start:]
+				if len(lastLines) > 0 {
+					content = strings.Join(lastLines, "\n")
+					if !strings.HasSuffix(content, "\n") {
+						content += "\n"
+					}
+				}
+			}
+			return io.NopCloser(strings.NewReader(content)), nil
 		}
 
 		var results []string

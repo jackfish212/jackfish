@@ -14,7 +14,7 @@ import (
 
 // builtinHead creates an ExecFunc for the head command.
 func builtinHead(v *vos.VirtualOS) mounts.ExecFunc {
-	return func(ctx context.Context, args []string, _ io.Reader) (io.ReadCloser, error) {
+	return func(ctx context.Context, args []string, stdin io.Reader) (io.ReadCloser, error) {
 		if hasFlag(args, "-h", "--help") {
 			return io.NopCloser(strings.NewReader(`head — output the first part of files
 Usage: head [OPTION]... [FILE]...
@@ -27,6 +27,7 @@ Examples:
   head file.txt        Output first 10 lines
   head -n 5 file.txt   Output first 5 lines
   head -c 100 file.txt Output first 100 bytes
+  cat file.txt | head  Read from stdin
 `)), nil
 		}
 
@@ -77,8 +78,34 @@ Examples:
 			}
 		}
 
+		// If no files specified, read from stdin
 		if len(files) == 0 {
-			return nil, fmt.Errorf("head: missing file operand")
+			if stdin == nil {
+				return nil, fmt.Errorf("head: missing file operand")
+			}
+			// Read from stdin
+			data, err := io.ReadAll(stdin)
+			if err != nil {
+				return nil, fmt.Errorf("head: read error: %w", err)
+			}
+			content := string(data)
+			if bytes >= 0 {
+				// Byte mode: take first n bytes
+				if int64(len(content)) > bytes {
+					content = content[:bytes]
+				}
+			} else {
+				// Line mode: take first n lines
+				allLines := strings.Split(content, "\n")
+				if len(allLines) > lines {
+					allLines = allLines[:lines]
+				}
+				content = strings.Join(allLines, "\n")
+				if len(allLines) > 0 && !strings.HasSuffix(content, "\n") {
+					content += "\n"
+				}
+			}
+			return io.NopCloser(strings.NewReader(content)), nil
 		}
 
 		var results []string
