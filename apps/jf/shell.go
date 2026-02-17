@@ -11,11 +11,6 @@ import (
 	"github.com/jackfish212/jackfish/vos/mounts"
 )
 
-// getConfigDir 获取配置目录路径，返回 data_dir 路径
-func getConfigDir() string {
-	return config.GetDataDir()
-}
-
 // ShellCommands 定义 VOS Shell 命令封装
 type ShellCommands struct {
 	v           *vos.VirtualOS
@@ -46,7 +41,7 @@ func NewShellCommands(v *vos.VirtualOS, user string, vosHomePath string, agentMg
 
 	// 创建 Shell 实例并保存，以保持状态（如 cd 后的目录）
 	sc.shell = v.Shell(user)
-	sc.shell.Env.Set("PATH", "/bin:/sbin:/tools")
+	// PATH 由 /etc/profile 自动加载
 	// 设置初始工作目录为用户 home 目录（使用 PWD，与内置命令保持一致）
 	if vosHomePath != "" {
 		sc.shell.Env.Set("PWD", vosHomePath)

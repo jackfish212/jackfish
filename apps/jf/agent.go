@@ -20,18 +20,14 @@ type Agent struct {
 	SystemPrompt string
 	MaxTurns     int
 
-	v        *vos.VirtualOS
-	shell    *vos.Shell
-	llm      llm.Client
-	tools    []llm.Tool
-	messages []llm.Message
-	msgMu    sync.Mutex
+	v     *vos.VirtualOS
+	shell *vos.Shell // 临时 shell，仅在 Process 执行期间使用
+	llm   llm.Client
+	tools []llm.Tool
 }
 
 // NewAgent 创建新的 Agent
 func NewAgent(v *vos.VirtualOS, name string, provider string, model string, systemPrompt string, maxTurns int, llmClient llm.Client) *Agent {
-	shell := v.Shell(name)
-
 	// 默认值为 20
 	if maxTurns <= 0 {
 		maxTurns = 20
@@ -44,37 +40,29 @@ func NewAgent(v *vos.VirtualOS, name string, provider string, model string, syst
 		SystemPrompt: systemPrompt,
 		MaxTurns:     maxTurns,
 		v:            v,
-		shell:        shell,
 		llm:          llmClient,
 		tools:        []llm.Tool{createVOSShellTool()},
-		messages:     []llm.Message{},
-	}
-}
-
-// Reset 重置对话历史
-func (a *Agent) Reset() {
-	a.msgMu.Lock()
-	defer a.msgMu.Unlock()
-
-	a.messages = []llm.Message{
-		{
-			Role:    llm.RoleSystem,
-			Content: a.SystemPrompt,
-		},
 	}
 }
 
 // Process 处理用户消息并写入输出通道
+// 每次调用创建独立的 Shell，实现真正的并行处理
 func (a *Agent) Process(ctx context.Context, userMessage string, outputChan chan<- string) error {
 	slog.Debug("Agent processing message", "agent", a.Name, "message_len", len(userMessage))
 
+	// 每次请求创建独立的 Shell，确保并行安全
+	shell := a.v.Shell(a.Name)
+	a.shell = shell
+	defer func() { a.shell = nil }()
+
+	// 从 VOS 的 ~/AGENT.md 加载系统提示词
+	systemPrompt := a.loadSystemPromptFromVOS()
+
 	// 无状态模式：只使用 system prompt + 当前用户消息，不保留历史
-	a.msgMu.Lock()
 	messages := []llm.Message{
-		{Role: llm.RoleSystem, Content: a.SystemPrompt},
+		{Role: llm.RoleSystem, Content: systemPrompt},
 		{Role: llm.RoleUser, Content: userMessage},
 	}
-	a.msgMu.Unlock()
 
 	maxRounds := a.MaxTurns
 	slog.Debug("Agent starting processing loop", "agent", a.Name, "max_rounds", maxRounds)
@@ -147,8 +135,6 @@ func (a *Agent) Process(ctx context.Context, userMessage string, outputChan chan
 
 // SwitchModel 切换模型
 func (a *Agent) SwitchModel(llmClient llm.Client) {
-	a.msgMu.Lock()
-	defer a.msgMu.Unlock()
 	a.llm = llmClient
 }
 
@@ -159,6 +145,29 @@ func (a *Agent) executeShellCommand(ctx context.Context, command string) string 
 		return fmt.Sprintf("Error (exit code %d): %s", result.Code, result.Output)
 	}
 	return result.Output
+}
+
+// loadSystemPromptFromVOS 从 VOS 的 ~/AGENT.md 加载系统提示词
+// 如果文件不存在或读取失败，返回默认的 SystemPrompt
+func (a *Agent) loadSystemPromptFromVOS() string {
+	slog.Debug("Loading system prompt from VOS ~/AGENT.md", "agent", a.Name)
+
+	// 尝试读取 ~/AGENT.md（VOS 路径）
+	result := a.shell.Execute(context.Background(), "read ~/AGENT.md")
+	if result.Code != 0 {
+		slog.Info("VOS ~/AGENT.md not found, using default SystemPrompt", "agent", a.Name, "error", result.Output)
+		return a.SystemPrompt
+	}
+
+	content := strings.TrimSpace(result.Output)
+	if content == "" {
+		slog.Info("VOS ~/AGENT.md is empty, using default SystemPrompt", "agent", a.Name)
+		return a.SystemPrompt
+	}
+
+	slog.Info("Loaded system prompt from VOS ~/AGENT.md", "agent", a.Name, "length", len(content))
+	slog.Debug("System prompt content preview", "agent", a.Name, "preview", truncateString(content, 100))
+	return content
 }
 
 // AgentManager Agent 管理器
