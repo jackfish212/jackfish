@@ -11,8 +11,7 @@ import (
 	"github.com/jackfish212/jackfish/llm"
 	"github.com/jackfish212/jackfish/llm/providers/openai"
 	vos "github.com/jackfish212/jackfish/vos"
-	// Import vlinux to trigger auto-registration with vos.New()
-	_ "github.com/jackfish212/jackfish/vlinux"
+	"github.com/jackfish212/jackfish/vlinux"
 	"github.com/jackfish212/jackfish/vos/mounts"
 )
 
@@ -231,7 +230,8 @@ func executeVOSShellCommand(ctx context.Context, shell *vos.Shell, command strin
 
 // setupDemoVOS 创建一个包含示例内容的 VOS 实例
 func setupDemoVOS() *vos.VirtualOS {
-	v, _ := vos.StartVOS()
+	v := vos.New()
+	vlinux.Configure(v)
 
 	// 1. 挂载文档目录（内存文件系统）
 	docs := mounts.NewMemFS(vos.PermRW)

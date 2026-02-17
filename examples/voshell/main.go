@@ -10,7 +10,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/jackfish212/jackfish/vlinux/builtins"
+	"github.com/jackfish212/jackfish/vlinux"
 	"github.com/jackfish212/jackfish/vos"
 	"github.com/jackfish212/jackfish/vos/mounts"
 	"golang.org/x/term"
@@ -38,22 +38,14 @@ func main() {
 	fmt.Println("Type 'help' for available commands, Ctrl+D to exit.")
 	fmt.Println()
 
-	// Create VOS instance
-	v, err := vos.StartVOS()
-	if err != nil {
-		slog.Error("failed to start VOS", "error", err)
-		fmt.Fprintf(os.Stderr, "Failed to start VOS: %v\n", err)
+	// Create VOS instance with vlinux configuration
+	v := vos.New()
+	if err := vlinux.Configure(v); err != nil {
+		slog.Error("failed to configure vlinux", "error", err)
+		fmt.Fprintf(os.Stderr, "Failed to configure vlinux: %v\n", err)
 		os.Exit(1)
 	}
-	slog.Debug("VOS instance created")
-
-	// Register builtin commands at /bin
-	if err := builtins.RegisterBuiltins(v, "/bin"); err != nil {
-		slog.Error("failed to register builtins", "error", err)
-		fmt.Fprintf(os.Stderr, "Failed to register builtins: %v\n", err)
-		os.Exit(1)
-	}
-	slog.Debug("builtin commands registered at /bin")
+	slog.Debug("VOS instance created with vlinux configuration")
 
 	// Setup demo file system
 	setupDemoFS(v)
