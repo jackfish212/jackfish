@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	// "log/slog"
 	"sort"
 	"strings"
 )
@@ -119,9 +118,64 @@ func (v *VirtualOS) List(ctx context.Context, path string, opts ListOpts) ([]Ent
 	return entries, nil
 }
 
-// Open reads content from a path. The resolved provider must implement
-// the Readable interface.
-func (v *VirtualOS) Open(ctx context.Context, path string) (io.ReadCloser, error) {
+// OpenFile opens a file with the given flags (analogous to open(2) with O_RDONLY,
+// O_WRONLY, O_CREATE, etc.). This is the unified entry point for file access.
+//
+// Examples:
+//
+//	f, _ := v.OpenFile(ctx, "/tmp/data.txt", vos.O_RDONLY)          // read-only
+//	f, _ := v.OpenFile(ctx, "/tmp/new.txt", vos.O_WRONLY|vos.O_CREATE) // create+write
+//	f, _ := v.OpenFile(ctx, "/tmp/log.txt", vos.O_WRONLY|vos.O_APPEND) // append
+func (v *VirtualOS) OpenFile(ctx context.Context, path string, flag OpenFlag) (File, error) {
+	path = CleanPath(path)
+
+	p, inner, err := v.mounts.Resolve(path)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s", ErrNotFound, path)
+	}
+
+	// For read-only access, delegate to Readable.Open.
+	if flag.IsReadable() && !flag.IsWritable() {
+		r, ok := p.(Readable)
+		if !ok {
+			return nil, fmt.Errorf("%w: %s (provider is not readable)", ErrNotReadable, path)
+		}
+		if entry, statErr := p.Stat(ctx, inner); statErr == nil {
+			if !entry.Perm.CanRead() {
+				return nil, fmt.Errorf("%w: %s", ErrNotReadable, path)
+			}
+		}
+		return r.Open(ctx, inner)
+	}
+
+	// For write access, check Writable capability.
+	if flag.IsWritable() {
+		w, ok := p.(Writable)
+		if !ok {
+			return nil, fmt.Errorf("%w: %s (provider is not writable)", ErrNotWritable, path)
+		}
+
+		// Permission check for existing files.
+		if entry, statErr := p.Stat(ctx, inner); statErr == nil {
+			if !entry.Perm.CanWrite() {
+				return nil, fmt.Errorf("%w: %s", ErrNotWritable, path)
+			}
+		} else if !flag.Has(O_CREATE) {
+			return nil, fmt.Errorf("%w: %s", ErrNotFound, path)
+		}
+
+		// Return a writable File backed by the provider's Write method.
+		return newWritableFile(path, inner, w, flag), nil
+	}
+
+	return nil, fmt.Errorf("%w: invalid open flags for %s", ErrNotSupported, path)
+}
+
+// Open opens a file and returns a File object (analogous to open(2) + struct file).
+// The resolved provider must implement the Readable interface.
+// The returned File always supports Read+Close; callers can check for io.Seeker
+// via type assertion for seek support.
+func (v *VirtualOS) Open(ctx context.Context, path string) (File, error) {
 	path = CleanPath(path)
 
 	p, inner, err := v.mounts.Resolve(path)
@@ -194,6 +248,79 @@ func (v *VirtualOS) Exec(ctx context.Context, path string, args []string, stdin 
 	}
 
 	return x.Exec(ctx, inner, args, stdin)
+}
+
+// Mkdir creates a directory at the given path. The resolved provider must
+// implement the Mutable interface.
+func (v *VirtualOS) Mkdir(ctx context.Context, path string, perm Perm) error {
+	path = CleanPath(path)
+
+	p, inner, err := v.mounts.Resolve(path)
+	if err != nil {
+		return fmt.Errorf("%w: %s", ErrNotFound, path)
+	}
+
+	m, ok := p.(Mutable)
+	if !ok {
+		return fmt.Errorf("%w: %s (provider is not mutable)", ErrNotSupported, path)
+	}
+
+	return m.Mkdir(ctx, inner, perm)
+}
+
+// Remove removes a file or directory at the given path. The resolved provider
+// must implement the Mutable interface.
+func (v *VirtualOS) Remove(ctx context.Context, path string) error {
+	path = CleanPath(path)
+
+	p, inner, err := v.mounts.Resolve(path)
+	if err != nil {
+		return fmt.Errorf("%w: %s", ErrNotFound, path)
+	}
+
+	m, ok := p.(Mutable)
+	if !ok {
+		return fmt.Errorf("%w: %s (provider is not mutable)", ErrNotSupported, path)
+	}
+
+	// Permission check.
+	if entry, statErr := p.Stat(ctx, inner); statErr == nil {
+		if !entry.Perm.CanWrite() {
+			return fmt.Errorf("%w: %s", ErrNotWritable, path)
+		}
+	}
+
+	return m.Remove(ctx, inner)
+}
+
+// Rename moves/renames an entry. Both oldPath and newPath must resolve to the
+// same provider (cross-mount rename is not supported). The provider must
+// implement the Mutable interface.
+func (v *VirtualOS) Rename(ctx context.Context, oldPath, newPath string) error {
+	oldPath = CleanPath(oldPath)
+	newPath = CleanPath(newPath)
+
+	pOld, innerOld, err := v.mounts.Resolve(oldPath)
+	if err != nil {
+		return fmt.Errorf("%w: %s", ErrNotFound, oldPath)
+	}
+
+	pNew, innerNew, err := v.mounts.Resolve(newPath)
+	if err != nil {
+		return fmt.Errorf("%w: %s", ErrNotFound, newPath)
+	}
+
+	// Cross-mount rename is not supported (same as Linux).
+	if pOld != pNew {
+		return fmt.Errorf("%w: cross-mount rename not supported (%s → %s)", ErrNotSupported, oldPath, newPath)
+	}
+
+	m, ok := pOld.(Mutable)
+	if !ok {
+		return fmt.Errorf("%w: %s (provider is not mutable)", ErrNotSupported, oldPath)
+	}
+
+	return m.Rename(ctx, innerOld, innerNew)
 }
 
 // Search performs a cross-mount search. It queries every provider that
@@ -272,18 +399,3 @@ func (v *VirtualOS) Shell(user string) *Shell {
 	return NewShell(v, user)
 }
 
-// ---------------------------------------------------------------------------
-// helpers
-// ---------------------------------------------------------------------------
-
-func baseName(p string) string {
-	p = CleanPath(p)
-	if p == "/" {
-		return "/"
-	}
-	idx := strings.LastIndexByte(p, '/')
-	if idx < 0 {
-		return p
-	}
-	return p[idx+1:]
-}

@@ -1,9 +1,7 @@
 package vos
 
 import (
-	"context"
 	"fmt"
-	"io"
 	"path"
 	"sort"
 	"strings"
@@ -25,9 +23,53 @@ type MountInfo struct {
 
 // MountTable manages all mount points and resolves arbitrary paths to the
 // correct Provider plus the remaining inner path.
+//
+// Path resolution results are cached in a dentry cache (analogous to Linux's
+// dentry cache) to avoid repeated linear scans of mount records.
 type MountTable struct {
 	mu      sync.RWMutex
 	records []mountRecord
+	dcache  dentryCache
+}
+
+// dentryCache caches path → (provider, innerPath) resolution results.
+// It is invalidated on mount/unmount operations.
+type dentryCache struct {
+	mu    sync.RWMutex
+	items map[string]dentryEntry
+}
+
+type dentryEntry struct {
+	provider Provider
+	inner    string
+}
+
+func (c *dentryCache) get(path string) (Provider, string, bool) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.items == nil {
+		return nil, "", false
+	}
+	e, ok := c.items[path]
+	if !ok {
+		return nil, "", false
+	}
+	return e.provider, e.inner, true
+}
+
+func (c *dentryCache) put(path string, p Provider, inner string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.items == nil {
+		c.items = make(map[string]dentryEntry)
+	}
+	c.items[path] = dentryEntry{provider: p, inner: inner}
+}
+
+func (c *dentryCache) invalidate() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.items = nil
 }
 
 // NewMountTable creates an empty mount table.
@@ -55,6 +97,9 @@ func (t *MountTable) Mount(mountPath string, p Provider) error {
 		return len(t.records[i].path) > len(t.records[j].path)
 	})
 
+	// Invalidate dentry cache — mount layout changed.
+	t.dcache.invalidate()
+
 	return nil
 }
 
@@ -68,6 +113,8 @@ func (t *MountTable) Unmount(mountPath string) error {
 	for i, r := range t.records {
 		if r.path == mountPath {
 			t.records = append(t.records[:i], t.records[i+1:]...)
+			// Invalidate dentry cache — mount layout changed.
+			t.dcache.invalidate()
 			return nil
 		}
 	}
@@ -84,15 +131,22 @@ func (t *MountTable) Unmount(mountPath string) error {
 func (t *MountTable) Resolve(fullPath string) (Provider, string, error) {
 	fullPath = CleanPath(fullPath)
 
+	// Fast path: check dentry cache first.
+	if p, inner, ok := t.dcache.get(fullPath); ok {
+		return p, inner, nil
+	}
+
 	t.mu.RLock()
 	defer t.mu.RUnlock()
 
 	for _, r := range t.records {
 		if fullPath == r.path {
+			t.dcache.put(fullPath, r.provider, "")
 			return r.provider, "", nil
 		}
 		if strings.HasPrefix(fullPath, r.path+"/") {
 			inner := fullPath[len(r.path)+1:]
+			t.dcache.put(fullPath, r.provider, inner)
 			return r.provider, inner, nil
 		}
 	}
@@ -206,30 +260,21 @@ func (t *MountTable) AllInfo() []MountInfo {
 }
 
 func implementsReadable(p Provider) bool {
-	_, ok := p.(interface{ Open(ctx context.Context, path string) (io.ReadCloser, error) })
+	_, ok := p.(Readable)
 	return ok
 }
 
 func implementsWritable(p Provider) bool {
-	_, ok := p.(interface{ Write(ctx context.Context, path string, r io.Reader) error })
+	_, ok := p.(Writable)
 	return ok
 }
 
 func implementsExecutable(p Provider) bool {
-	_, ok := p.(interface{ Exec(ctx context.Context, path string, args []string, stdin io.Reader) (io.ReadCloser, error) })
+	_, ok := p.(Executable)
 	return ok
 }
 
-// CleanPath normalises a VOS path: forward-slashes, no trailing slash,
-// always starts with "/".
-func CleanPath(p string) string {
-	p = strings.ReplaceAll(p, "\\", "/")
-	p = path.Clean(p)
-	if p == "." || p == "" {
-		return "/"
-	}
-	if !strings.HasPrefix(p, "/") {
-		p = "/" + p
-	}
-	return p
+func implementsMutable(p Provider) bool {
+	_, ok := p.(Mutable)
+	return ok
 }

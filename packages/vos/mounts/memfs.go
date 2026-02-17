@@ -19,6 +19,7 @@ var (
 	_ types.Readable   = (*MemFS)(nil)
 	_ types.Writable   = (*MemFS)(nil)
 	_ types.Executable = (*MemFS)(nil)
+	_ types.Mutable    = (*MemFS)(nil)
 )
 
 // Func is the signature for functions that can be registered as binaries.
@@ -234,26 +235,53 @@ func (fs *MemFS) List(_ context.Context, path string, _ types.ListOpts) ([]types
 // Readable
 // ---------------------------------------------------------------------------
 
-func (fs *MemFS) Open(_ context.Context, path string) (io.ReadCloser, error) {
+func (fs *MemFS) Open(_ context.Context, path string) (types.File, error) {
 	fs.mu.RLock()
 	defer fs.mu.RUnlock()
 
-	f, ok := fs.files[normPath(path)]
+	p := normPath(path)
+	f, ok := fs.files[p]
 	if !ok {
 		return nil, fmt.Errorf("%w: %s", types.ErrNotFound, path)
 	}
 
-	// If it's a function, return help text
+	entry := f.toEntry(p)
+
+	// If it's a function, return an ExecutableFile so callers can discover
+	// exec capability per-file (not just per-provider).
 	if f.fn != nil || f.execFn != nil {
-		help := fs.formatHelp(normPath(path), f)
-		return io.NopCloser(strings.NewReader(help)), nil
+		help := fs.formatHelp(p, f)
+		base := types.NewFile(p, entry, io.NopCloser(strings.NewReader(help)))
+
+		// Capture fn/execFn for the closure.
+		fn, execFn := f.fn, f.execFn
+		return types.NewExecutableFile(base, func(ctx context.Context, args []string, stdin io.Reader) (io.ReadCloser, error) {
+			if execFn != nil {
+				return execFn(ctx, args, stdin)
+			}
+			var stdinStr string
+			if stdin != nil {
+				data, err := io.ReadAll(stdin)
+				if err == nil {
+					stdinStr = string(data)
+				}
+			}
+			output, err := fn(ctx, args, stdinStr)
+			if err != nil {
+				return io.NopCloser(strings.NewReader(fmt.Sprintf("error: %v\n", err))), nil
+			}
+			return io.NopCloser(strings.NewReader(output)), nil
+		}), nil
 	}
 
 	if !f.perm.CanRead() {
 		return nil, fmt.Errorf("%w: %s", types.ErrNotReadable, path)
 	}
 
-	return io.NopCloser(bytes.NewReader(f.content)), nil
+	// bytes.Reader supports Seek, so expose it via NewSeekableFile.
+	br := bytes.NewReader(f.content)
+	rc := io.NopCloser(br)
+	return types.NewSeekableFile(p, entry, rc, br), nil
 }
 
 // ---------------------------------------------------------------------------
@@ -329,6 +357,105 @@ func (fs *MemFS) Exec(ctx context.Context, path string, args []string, stdin io.
 	}
 
 	return io.NopCloser(strings.NewReader(output)), nil
+}
+
+// ---------------------------------------------------------------------------
+// Mutable (Mkdir + Remove + Rename)
+// ---------------------------------------------------------------------------
+
+func (fs *MemFS) Mkdir(_ context.Context, path string, perm types.Perm) error {
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+
+	p := normPath(path)
+	if p == "" {
+		return fmt.Errorf("%w: cannot mkdir root", types.ErrNotSupported)
+	}
+
+	if _, ok := fs.files[p]; ok {
+		return fmt.Errorf("%w: %s", types.ErrAlreadyMounted, p)
+	}
+
+	fs.files[p] = &memFile{
+		isDir:    true,
+		perm:     perm,
+		modified: time.Now(),
+	}
+	return nil
+}
+
+func (fs *MemFS) Remove(_ context.Context, path string) error {
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+
+	p := normPath(path)
+	if p == "" {
+		return fmt.Errorf("%w: cannot remove root", types.ErrNotSupported)
+	}
+
+	// Check direct entry.
+	_, exists := fs.files[p]
+
+	// Check children (implicit or explicit directory contents).
+	prefix := p + "/"
+	hasChildren := false
+	for k := range fs.files {
+		if strings.HasPrefix(k, prefix) {
+			hasChildren = true
+			break
+		}
+	}
+
+	if !exists && !hasChildren {
+		return fmt.Errorf("%w: %s", types.ErrNotFound, path)
+	}
+
+	// Remove the entry itself.
+	delete(fs.files, p)
+
+	// Remove all children (recursive delete).
+	for k := range fs.files {
+		if strings.HasPrefix(k, prefix) {
+			delete(fs.files, k)
+		}
+	}
+
+	return nil
+}
+
+func (fs *MemFS) Rename(_ context.Context, oldPath, newPath string) error {
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+
+	old := normPath(oldPath)
+	nw := normPath(newPath)
+	if old == "" || nw == "" {
+		return fmt.Errorf("%w: cannot rename root", types.ErrNotSupported)
+	}
+
+	// Check the entry exists.
+	f, exists := fs.files[old]
+	if !exists {
+		return fmt.Errorf("%w: %s", types.ErrNotFound, oldPath)
+	}
+
+	// Move the entry itself.
+	delete(fs.files, old)
+	fs.files[nw] = f
+	f.modified = time.Now()
+
+	// Move all children (for directories).
+	oldPrefix := old + "/"
+	newPrefix := nw + "/"
+	for k, v := range fs.files {
+		if strings.HasPrefix(k, oldPrefix) {
+			rest := k[len(oldPrefix):]
+			delete(fs.files, k)
+			fs.files[newPrefix+rest] = v
+		}
+	}
+
+	return nil
 }
 
 // ---------------------------------------------------------------------------

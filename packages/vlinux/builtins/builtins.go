@@ -59,6 +59,18 @@ func RegisterBuiltins(v *vos.VirtualOS, mountPath string) error {
 		Description: "Output the last part of files",
 		Usage:       "tail [-n LINES | -c BYTES] [FILE]...",
 	})
+	fs.RegisterExecFunc("mkdir", builtinMkdir(v), mounts.FuncMeta{
+		Description: "Create directories",
+		Usage:       "mkdir [-p] <path>...",
+	})
+	fs.RegisterExecFunc("rm", builtinRm(v), mounts.FuncMeta{
+		Description: "Remove files or directories",
+		Usage:       "rm [-r|-rf] <path>...",
+	})
+	fs.RegisterExecFunc("mv", builtinMv(v), mounts.FuncMeta{
+		Description: "Move (rename) files",
+		Usage:       "mv <source> <dest>",
+	})
 
 	return v.Mount(mountPath, fs)
 }

@@ -192,7 +192,7 @@ func (p *MCPToolProvider) List(ctx context.Context, path string, _ types.ListOpt
 
 // --- Readable (Open → help text) -------------------------------------------
 
-func (p *MCPToolProvider) Open(ctx context.Context, path string) (io.ReadCloser, error) {
+func (p *MCPToolProvider) Open(ctx context.Context, path string) (types.File, error) {
 	if err := p.ensureLoaded(ctx); err != nil {
 		return nil, err
 	}
@@ -202,14 +202,18 @@ func (p *MCPToolProvider) Open(ctx context.Context, path string) (io.ReadCloser,
 	for _, t := range p.tools {
 		if cliName(t.Name) == path {
 			help := FormatToolHelp(t)
-			return io.NopCloser(strings.NewReader(help)), nil
+			entry := &types.Entry{Name: cliName(t.Name), Path: path, Perm: types.PermRX,
+				Meta: map[string]string{"kind": "tool", "description": t.Description}}
+			return types.NewFile(path, entry, io.NopCloser(strings.NewReader(help))), nil
 		}
 	}
 
 	for _, pr := range p.prompts {
 		if cliName(pr.Name) == path {
 			help := FormatPromptHelp(pr)
-			return io.NopCloser(strings.NewReader(help)), nil
+			entry := &types.Entry{Name: cliName(pr.Name), Path: path, Perm: types.PermRX,
+				Meta: map[string]string{"kind": "prompt", "description": pr.Description}}
+			return types.NewFile(path, entry, io.NopCloser(strings.NewReader(help))), nil
 		}
 	}
 
@@ -414,7 +418,7 @@ func (p *MCPResourceProvider) List(ctx context.Context, path string, _ types.Lis
 
 // --- Readable (Open → resource content) ------------------------------------
 
-func (p *MCPResourceProvider) Open(ctx context.Context, path string) (io.ReadCloser, error) {
+func (p *MCPResourceProvider) Open(ctx context.Context, path string) (types.File, error) {
 	if err := p.ensureLoaded(ctx); err != nil {
 		return nil, err
 	}
@@ -427,7 +431,9 @@ func (p *MCPResourceProvider) Open(ctx context.Context, path string) (io.ReadClo
 			if err != nil {
 				return nil, err
 			}
-			return io.NopCloser(strings.NewReader(content)), nil
+			entry := &types.Entry{Name: resourceFileName(r), Path: path, Perm: types.PermRO,
+				MimeType: r.MimeType, Meta: map[string]string{"kind": "resource", "uri": r.URI}}
+			return types.NewFile(path, entry, io.NopCloser(strings.NewReader(content))), nil
 		}
 	}
 

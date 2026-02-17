@@ -20,6 +20,7 @@ var (
 	_ types.Provider = (*SQLiteFS)(nil)
 	_ types.Readable = (*SQLiteFS)(nil)
 	_ types.Writable = (*SQLiteFS)(nil)
+	_ types.Mutable  = (*SQLiteFS)(nil)
 )
 
 // SQLiteFS is a SQLite-backed filesystem. It implements Provider + Readable + Writable.
@@ -256,16 +257,17 @@ func (fs *SQLiteFS) List(_ context.Context, path string, _ types.ListOpts) ([]ty
 // Readable
 // ---------------------------------------------------------------------------
 
-func (fs *SQLiteFS) Open(_ context.Context, path string) (io.ReadCloser, error) {
+func (fs *SQLiteFS) Open(_ context.Context, path string) (types.File, error) {
 	path = normPath(path)
 
 	var content []byte
 	var isDir bool
 	var permInt int
+	var modified int64
 
 	err := fs.db.QueryRow(`
-		SELECT content, is_dir, perm FROM files WHERE path = ?
-	`, path).Scan(&content, &isDir, &permInt)
+		SELECT content, is_dir, perm, modified FROM files WHERE path = ?
+	`, path).Scan(&content, &isDir, &permInt, &modified)
 
 	if err == sql.ErrNoRows {
 		return nil, fmt.Errorf("%w: %s", types.ErrNotFound, path)
@@ -279,7 +281,17 @@ func (fs *SQLiteFS) Open(_ context.Context, path string) (io.ReadCloser, error) 
 		return nil, fmt.Errorf("%w: %s", types.ErrNotReadable, path)
 	}
 
-	return io.NopCloser(newBytesReader(content)), nil
+	entry := &types.Entry{
+		Name:     baseName(path),
+		Path:     path,
+		IsDir:    isDir,
+		Perm:     perm,
+		Size:     int64(len(content)),
+		Modified: time.Unix(modified, 0),
+	}
+
+	br := newBytesReader(content)
+	return types.NewFile(path, entry, io.NopCloser(br)), nil
 }
 
 // bytesReader is a simple io.Reader for []byte
@@ -348,18 +360,41 @@ func (fs *SQLiteFS) ensureDir(path string) error {
 	return nil
 }
 
-// Delete removes a file or directory (and all its contents).
-func (fs *SQLiteFS) Delete(_ context.Context, path string) error {
+// ---------------------------------------------------------------------------
+// Mutable (Mkdir + Remove + Rename)
+// ---------------------------------------------------------------------------
+
+func (fs *SQLiteFS) Mkdir(_ context.Context, path string, perm types.Perm) error {
+	if !fs.perm.CanWrite() {
+		return fmt.Errorf("%w: %s", types.ErrNotWritable, path)
+	}
 	path = normPath(path)
 
-	// First check if exists
+	_, err := fs.db.Exec(`
+		INSERT OR IGNORE INTO files (path, content, is_dir, perm, modified)
+		VALUES (?, NULL, 1, ?, ?)
+	`, path, int(perm), time.Now().Unix())
+
+	if err != nil {
+		return fmt.Errorf("mkdir: %w", err)
+	}
+	return nil
+}
+
+func (fs *SQLiteFS) Remove(_ context.Context, path string) error {
+	if !fs.perm.CanWrite() {
+		return fmt.Errorf("%w: %s", types.ErrNotWritable, path)
+	}
+	path = normPath(path)
+
+	// First check if exists.
 	var exists bool
 	err := fs.db.QueryRow(`
 		SELECT EXISTS(SELECT 1 FROM files WHERE path = ?)
 	`, path).Scan(&exists)
 
 	if err != nil || !exists {
-		// Check if it's an implicit directory (has children)
+		// Check if it's an implicit directory (has children).
 		prefix := path + "/"
 		checkPath := prefix + "%"
 		var count int
@@ -372,13 +407,61 @@ func (fs *SQLiteFS) Delete(_ context.Context, path string) error {
 		}
 	}
 
-	// Delete the entry and all its children
+	// Delete the entry and all its children.
 	_, err = fs.db.Exec(`
 		DELETE FROM files
 		WHERE path = ? OR path LIKE ? || '%'
 	`, path, path+"/")
 
 	return err
+}
+
+func (fs *SQLiteFS) Rename(_ context.Context, oldPath, newPath string) error {
+	if !fs.perm.CanWrite() {
+		return fmt.Errorf("%w: %s", types.ErrNotWritable, oldPath)
+	}
+	oldPath = normPath(oldPath)
+	newPath = normPath(newPath)
+
+	// Check old entry exists.
+	var exists bool
+	if err := fs.db.QueryRow(`
+		SELECT EXISTS(SELECT 1 FROM files WHERE path = ?)
+	`, oldPath).Scan(&exists); err != nil || !exists {
+		return fmt.Errorf("%w: %s", types.ErrNotFound, oldPath)
+	}
+
+	tx, err := fs.db.Begin()
+	if err != nil {
+		return fmt.Errorf("rename: %w", err)
+	}
+	defer tx.Rollback()
+
+	// Rename the entry itself.
+	if _, err := tx.Exec(`
+		UPDATE files SET path = ?, modified = ? WHERE path = ?
+	`, newPath, time.Now().Unix(), oldPath); err != nil {
+		return fmt.Errorf("rename: %w", err)
+	}
+
+	// Rename all children (directory contents).
+	oldPrefix := oldPath + "/"
+	newPrefix := newPath + "/"
+	if _, err := tx.Exec(`
+		UPDATE files
+		SET path = ? || SUBSTR(path, ?), modified = ?
+		WHERE path LIKE ? || '%'
+	`, newPrefix, len(oldPrefix)+1, time.Now().Unix(), oldPrefix); err != nil {
+		return fmt.Errorf("rename children: %w", err)
+	}
+
+	return tx.Commit()
+}
+
+// Delete removes a file or directory (and all its contents).
+// Deprecated: Use Remove instead, which is part of the Mutable interface.
+func (fs *SQLiteFS) Delete(ctx context.Context, path string) error {
+	return fs.Remove(ctx, path)
 }
 
 // MountInfo implements types.MountInfoProvider.

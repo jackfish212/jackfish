@@ -17,6 +17,7 @@ var (
 	_ types.Readable   = (*LocalFS)(nil)
 	_ types.Writable   = (*LocalFS)(nil)
 	_ types.Searchable = (*LocalFS)(nil)
+	_ types.Mutable    = (*LocalFS)(nil)
 )
 
 // LocalFS mounts a host directory into VOS as a read-only or read-write
@@ -88,12 +89,26 @@ func (fs *LocalFS) List(_ context.Context, path string, _ types.ListOpts) ([]typ
 // Readable
 // ---------------------------------------------------------------------------
 
-func (fs *LocalFS) Open(_ context.Context, path string) (io.ReadCloser, error) {
+func (fs *LocalFS) Open(_ context.Context, path string) (types.File, error) {
 	if !fs.perm.CanRead() {
 		return nil, fmt.Errorf("%w: %s", types.ErrNotReadable, path)
 	}
 	hp := fs.hostPath(path)
-	return os.Open(hp)
+	f, err := os.Open(hp)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, fmt.Errorf("%w: %s", types.ErrNotFound, path)
+		}
+		return nil, err
+	}
+	info, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	entry := fs.infoToEntry(path, info)
+	// os.File supports Seek natively.
+	return types.NewSeekableFile(path, entry, f, f), nil
 }
 
 // ---------------------------------------------------------------------------
@@ -119,6 +134,57 @@ func (fs *LocalFS) Write(_ context.Context, path string, r io.Reader) error {
 
 	_, err = io.Copy(f, r)
 	return err
+}
+
+// ---------------------------------------------------------------------------
+// Mutable (Mkdir + Remove + Rename)
+// ---------------------------------------------------------------------------
+
+func (fs *LocalFS) Mkdir(_ context.Context, path string, _ types.Perm) error {
+	if !fs.perm.CanWrite() {
+		return fmt.Errorf("%w: %s", types.ErrNotWritable, path)
+	}
+	hp := fs.hostPath(path)
+	if err := os.MkdirAll(hp, 0o755); err != nil {
+		return fmt.Errorf("mkdir: %w", err)
+	}
+	return nil
+}
+
+func (fs *LocalFS) Remove(_ context.Context, path string) error {
+	if !fs.perm.CanWrite() {
+		return fmt.Errorf("%w: %s", types.ErrNotWritable, path)
+	}
+	hp := fs.hostPath(path)
+	if _, err := os.Stat(hp); os.IsNotExist(err) {
+		return fmt.Errorf("%w: %s", types.ErrNotFound, path)
+	}
+	if err := os.RemoveAll(hp); err != nil {
+		return fmt.Errorf("remove: %w", err)
+	}
+	return nil
+}
+
+func (fs *LocalFS) Rename(_ context.Context, oldPath, newPath string) error {
+	if !fs.perm.CanWrite() {
+		return fmt.Errorf("%w: %s", types.ErrNotWritable, oldPath)
+	}
+	hpOld := fs.hostPath(oldPath)
+	hpNew := fs.hostPath(newPath)
+
+	if _, err := os.Stat(hpOld); os.IsNotExist(err) {
+		return fmt.Errorf("%w: %s", types.ErrNotFound, oldPath)
+	}
+
+	// Ensure parent directory of newPath exists.
+	if err := os.MkdirAll(filepath.Dir(hpNew), 0o755); err != nil {
+		return fmt.Errorf("rename: %w", err)
+	}
+
+	if err := os.Rename(hpOld, hpNew); err != nil {
+		return fmt.Errorf("rename: %w", err)
+	}
+	return nil
 }
 
 // ---------------------------------------------------------------------------

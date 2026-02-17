@@ -14,17 +14,21 @@ import (
 
 // Re-export types from the types subpackage for convenience.
 type (
-	Perm          = types.Perm
-	Entry         = types.Entry
-	ListOpts      = types.ListOpts
-	SearchOpts    = types.SearchOpts
-	SearchResult  = types.SearchResult
-	Provider      = types.Provider
-	Readable      = types.Readable
-	Writable      = types.Writable
-	Executable    = types.Executable
-	Searchable    = types.Searchable
+	Perm              = types.Perm
+	Entry             = types.Entry
+	File              = types.File
+	OpenFlag          = types.OpenFlag
+	ListOpts          = types.ListOpts
+	SearchOpts        = types.SearchOpts
+	SearchResult      = types.SearchResult
+	Provider          = types.Provider
+	Readable          = types.Readable
+	Writable          = types.Writable
+	Executable        = types.Executable
+	Searchable        = types.Searchable
 	MountInfoProvider = types.MountInfoProvider
+	Mutable           = types.Mutable
+	ExecutableFile    = types.ExecutableFile
 )
 
 // Re-export permission constants from the types subpackage for convenience.
@@ -37,6 +41,23 @@ const (
 	PermRW    = types.PermRW
 	PermRX    = types.PermRX
 	PermRWX   = types.PermRWX
+)
+
+// Re-export OpenFlag constants from the types subpackage for convenience.
+const (
+	O_RDONLY = types.O_RDONLY
+	O_WRONLY = types.O_WRONLY
+	O_RDWR   = types.O_RDWR
+	O_CREATE = types.O_CREATE
+	O_TRUNC  = types.O_TRUNC
+	O_APPEND = types.O_APPEND
+)
+
+// Re-export File constructors from the types subpackage for convenience.
+var (
+	NewFile           = types.NewFile
+	NewSeekableFile   = types.NewSeekableFile
+	NewExecutableFile = types.NewExecutableFile
 )
 
 // Re-export error variables from the types subpackage for convenience.
