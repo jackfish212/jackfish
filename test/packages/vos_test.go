@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackfish212/jackfish/vlinux"
 	vos "github.com/jackfish212/jackfish/vos"
 	"github.com/jackfish212/jackfish/vos/mounts"
 )
@@ -18,7 +19,7 @@ import (
 // 用户不需要关心文件实际存储在哪里，只要知道文件的路径就能读写。
 func TestVOSBasicOperations(t *testing.T) {
 	ctx := context.Background()
-	v, _ := vos.StartVOS()
+	v := vos.New()
 
 	// Create temporary directory for local filesystem
 	tempDir := t.TempDir()
@@ -167,7 +168,7 @@ func TestVOSBasicOperations(t *testing.T) {
 // 用户希望系统能够正确找到最深层的路径匹配的文件。
 func TestVOSDeepNesting(t *testing.T) {
 	ctx := context.Background()
-	v, _ := vos.StartVOS()
+	v := vos.New()
 
 	// Create deeply nested mounts
 	mem1 := mounts.NewMemFS(vos.PermRW)
@@ -250,7 +251,8 @@ func TestVOSDeepNesting(t *testing.T) {
 // 用户希望用熟悉的shell命令来管理虚拟文件系统中的文件。
 func TestVOSShellIntegration(t *testing.T) {
 	ctx := context.Background()
-	v, _ := vos.StartVOS()
+	v := vos.New()
+	vlinux.Configure(v)
 
 	// Set up mounts
 	tempDir := t.TempDir()
@@ -334,7 +336,7 @@ func TestVOSShellIntegration(t *testing.T) {
 // 用户希望系统能够在所有挂载的存储位置中搜索，并返回所有匹配的文件。
 func TestVOSSearchIntegration(t *testing.T) {
 	ctx := context.Background()
-	v, _ := vos.StartVOS()
+	v := vos.New()
 
 	// Create local filesystem with test files
 	tempDir := t.TempDir()
@@ -404,7 +406,7 @@ func TestVOSSearchIntegration(t *testing.T) {
 // 用户希望能够设置只读、读写或完全禁止访问的权限。
 func TestVOSPermissions(t *testing.T) {
 	ctx := context.Background()
-	v, _ := vos.StartVOS()
+	v := vos.New()
 
 	// Read-only mount
 	ro := mounts.NewMemFS(vos.PermRO)
@@ -461,7 +463,7 @@ func TestVOSPermissions(t *testing.T) {
 // 用户希望系统能够安全地处理并发访问，不会出现数据竞争或冲突。
 func TestVOSConcurrency(t *testing.T) {
 	ctx := context.Background()
-	v, _ := vos.StartVOS()
+	v := vos.New()
 
 	// Create multiple mounts
 	for i := 0; i < 5; i++ {
@@ -514,7 +516,7 @@ func TestVOSConcurrency(t *testing.T) {
 // 用户希望挂载后可以访问文件，卸载后文件不再可访问。
 func TestVOSMountUnmount(t *testing.T) {
 	ctx := context.Background()
-	v, _ := vos.StartVOS()
+	v := vos.New()
 
 	mem := mounts.NewMemFS(vos.PermRW)
 	mem.AddFile("file.txt", []byte("content"), vos.PermRO)
@@ -562,7 +564,7 @@ func TestVOSMountUnmount(t *testing.T) {
 // 用户不需要手动创建中间目录，只要挂载了子目录，父目录就会自动存在。
 func TestVOSVirtualDirectories(t *testing.T) {
 	ctx := context.Background()
-	v, _ := vos.StartVOS()
+	v := vos.New()
 
 	// Mount at /a/b/c and /a/b/d
 	v.Mount("/a/b/c", mounts.NewMemFS(vos.PermRW))
@@ -611,7 +613,8 @@ func TestVOSVirtualDirectories(t *testing.T) {
 // 用户希望这些函数可以通过 VOS 的统一接口执行，就像普通的二进制文件一样。
 func TestVOSFuncFSIntegration(t *testing.T) {
 	ctx := context.Background()
-	v, _ := vos.StartVOS()
+	v := vos.New()
+	vlinux.Configure(v)
 
 	// Create FuncFS provider
 	funcFS := mounts.NewFuncFS()
@@ -648,9 +651,9 @@ func TestVOSFuncFSIntegration(t *testing.T) {
 
 	t.Run("列出已注册的函数", func(t *testing.T) {
 		userStory := "用户想要查看已注册了哪些函数"
-		result := s.Execute(ctx, "ls /bin")
+		result := s.Execute(ctx, "ls /tools")
 		if result.Code != 0 {
-			t.Errorf("%s: ls /bin failed: %s", userStory, result.Output)
+			t.Errorf("%s: ls /tools failed: %s", userStory, result.Output)
 		}
 		if !strings.Contains(result.Output, "greet") {
 			t.Errorf("%s: output missing 'greet': %s", userStory, result.Output)
@@ -738,7 +741,7 @@ func TestVOSFuncFSIntegration(t *testing.T) {
 		}
 
 		// Verify it appears in listing
-		listResult := s.Execute(ctx, "ls /bin")
+		listResult := s.Execute(ctx, "ls /tools")
 		if !strings.Contains(listResult.Output, "reverse") {
 			t.Errorf("%s: new function not in listing: %s", userStory, listResult.Output)
 		}

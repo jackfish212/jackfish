@@ -25,13 +25,6 @@ func New() *VirtualOS {
 	return v
 }
 
-// StartVOS creates a new VirtualOS with all builtins registered.
-// It mounts /bin with standard commands and calls any registered BuiltinFSFunc callbacks.
-func StartVOS() (*VirtualOS, error) {
-	v := New()
-	return v, nil
-}
-
 // Mount registers a Provider at the given path.
 func (v *VirtualOS) Mount(path string, p Provider) error {
 	return v.mounts.Mount(path, p)

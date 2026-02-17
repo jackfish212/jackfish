@@ -134,7 +134,7 @@ func TestFuncFS_ReadBinaryForHelp(t *testing.T) {
 func TestFuncFS_RegisterMultipleFunctionsViaVOS(t *testing.T) {
 	ctx := context.Background()
 
-	v, _ := vos.StartVOS()
+	v := vos.New()
 	fs := NewFuncFS()
 
 	// 用户注册多个函数

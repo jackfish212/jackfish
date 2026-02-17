@@ -24,27 +24,29 @@ type MountInfo struct {
 // MountTable manages all mount points and resolves arbitrary paths to the
 // correct Provider plus the remaining inner path.
 //
-// Path resolution results are cached in a dentry cache (analogous to Linux's
-// dentry cache) to avoid repeated linear scans of mount records.
+// Path resolution results are cached in a resolve cache to avoid repeated
+// linear scans of mount records. The cache is invalidated on mount/unmount.
 type MountTable struct {
 	mu      sync.RWMutex
 	records []mountRecord
-	dcache  dentryCache
+	rcache  resolveCache
 }
 
-// dentryCache caches path → (provider, innerPath) resolution results.
-// It is invalidated on mount/unmount operations.
-type dentryCache struct {
+// resolveCache caches path → (provider, innerPath) resolution results.
+// Unlike Linux's dentry cache (which maps directory names to inodes),
+// this caches mount-resolution results: which provider handles a path
+// and what the relative path within that provider is.
+type resolveCache struct {
 	mu    sync.RWMutex
-	items map[string]dentryEntry
+	items map[string]resolveEntry
 }
 
-type dentryEntry struct {
+type resolveEntry struct {
 	provider Provider
 	inner    string
 }
 
-func (c *dentryCache) get(path string) (Provider, string, bool) {
+func (c *resolveCache) get(path string) (Provider, string, bool) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	if c.items == nil {
@@ -57,16 +59,16 @@ func (c *dentryCache) get(path string) (Provider, string, bool) {
 	return e.provider, e.inner, true
 }
 
-func (c *dentryCache) put(path string, p Provider, inner string) {
+func (c *resolveCache) put(path string, p Provider, inner string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.items == nil {
-		c.items = make(map[string]dentryEntry)
+		c.items = make(map[string]resolveEntry)
 	}
-	c.items[path] = dentryEntry{provider: p, inner: inner}
+	c.items[path] = resolveEntry{provider: p, inner: inner}
 }
 
-func (c *dentryCache) invalidate() {
+func (c *resolveCache) invalidate() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.items = nil
@@ -97,8 +99,8 @@ func (t *MountTable) Mount(mountPath string, p Provider) error {
 		return len(t.records[i].path) > len(t.records[j].path)
 	})
 
-	// Invalidate dentry cache — mount layout changed.
-	t.dcache.invalidate()
+	// Invalidate resolve cache — mount layout changed.
+	t.rcache.invalidate()
 
 	return nil
 }
@@ -113,8 +115,8 @@ func (t *MountTable) Unmount(mountPath string) error {
 	for i, r := range t.records {
 		if r.path == mountPath {
 			t.records = append(t.records[:i], t.records[i+1:]...)
-			// Invalidate dentry cache — mount layout changed.
-			t.dcache.invalidate()
+			// Invalidate resolve cache — mount layout changed.
+			t.rcache.invalidate()
 			return nil
 		}
 	}
@@ -131,8 +133,8 @@ func (t *MountTable) Unmount(mountPath string) error {
 func (t *MountTable) Resolve(fullPath string) (Provider, string, error) {
 	fullPath = CleanPath(fullPath)
 
-	// Fast path: check dentry cache first.
-	if p, inner, ok := t.dcache.get(fullPath); ok {
+	// Fast path: check resolve cache first.
+	if p, inner, ok := t.rcache.get(fullPath); ok {
 		return p, inner, nil
 	}
 
@@ -141,12 +143,12 @@ func (t *MountTable) Resolve(fullPath string) (Provider, string, error) {
 
 	for _, r := range t.records {
 		if fullPath == r.path {
-			t.dcache.put(fullPath, r.provider, "")
+			t.rcache.put(fullPath, r.provider, "")
 			return r.provider, "", nil
 		}
 		if strings.HasPrefix(fullPath, r.path+"/") {
 			inner := fullPath[len(r.path)+1:]
-			t.dcache.put(fullPath, r.provider, inner)
+			t.rcache.put(fullPath, r.provider, inner)
 			return r.provider, inner, nil
 		}
 	}
