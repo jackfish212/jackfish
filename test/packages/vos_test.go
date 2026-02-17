@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	vos "github.com/jackfish212/jackfish/vos"
+	// Import builtins to trigger auto-registration with vos.New()
+	_ "github.com/jackfish212/jackfish/vos/builtins"
 	"github.com/jackfish212/jackfish/vos/mounts"
 )
 
@@ -261,7 +263,7 @@ func TestVOSShellIntegration(t *testing.T) {
 	mem.AddFile("mem.txt", []byte("mem content"), vos.PermRO)
 	v.Mount("/mem", mem)
 
-	s := v.Shell()
+	s := v.Shell("test")
 
 	t.Run("列出根目录下的所有文件夹", func(t *testing.T) {
 		userStory := "用户想要用ls命令查看根目录下有哪些挂载点"
@@ -639,12 +641,12 @@ func TestVOSFuncFSIntegration(t *testing.T) {
 		Description: "Echo arguments and optional stdin",
 	})
 
-	// Mount FuncFS
-	if err := v.Mount("/bin", funcFS); err != nil {
+	// Mount FuncFS (use /tools since /bin is already registered by builtins)
+	if err := v.Mount("/tools", funcFS); err != nil {
 		t.Fatal(err)
 	}
 
-	s := v.Shell()
+	s := v.Shell("test")
 
 	t.Run("列出已注册的函数", func(t *testing.T) {
 		userStory := "用户想要查看已注册了哪些函数"
@@ -662,9 +664,9 @@ func TestVOSFuncFSIntegration(t *testing.T) {
 
 	t.Run("查看函数的帮助信息", func(t *testing.T) {
 		userStory := "用户想要了解某个函数的用途和使用方法"
-		result := s.Execute(ctx, "read /bin/greet")
+		result := s.Execute(ctx, "read /tools/greet")
 		if result.Code != 0 {
-			t.Errorf("%s: read /bin/greet failed: %s", userStory, result.Output)
+			t.Errorf("%s: read /tools/greet failed: %s", userStory, result.Output)
 		}
 		if !strings.Contains(result.Output, "greet") {
 			t.Errorf("%s: help missing function name: %s", userStory, result.Output)
@@ -676,7 +678,7 @@ func TestVOSFuncFSIntegration(t *testing.T) {
 
 	t.Run("执行不带参数的函数", func(t *testing.T) {
 		userStory := "用户想要直接调用函数，使用默认参数"
-		result := s.Execute(ctx, "/bin/greet")
+		result := s.Execute(ctx, "/tools/greet")
 		if result.Code != 0 {
 			t.Errorf("%s: execute failed: %s", userStory, result.Output)
 		}
@@ -687,7 +689,7 @@ func TestVOSFuncFSIntegration(t *testing.T) {
 
 	t.Run("执行带参数的函数", func(t *testing.T) {
 		userStory := "用户想要向函数传递参数"
-		result := s.Execute(ctx, "/bin/greet Alice Bob")
+		result := s.Execute(ctx, "/tools/greet Alice Bob")
 		if result.Code != 0 {
 			t.Errorf("%s: execute failed: %s", userStory, result.Output)
 		}
@@ -703,8 +705,8 @@ func TestVOSFuncFSIntegration(t *testing.T) {
 		mem.AddFile("data.txt", []byte("from stdin"), vos.PermRO)
 		v.Mount("/tmp", mem)
 
-		// Pipe: read /tmp/data.txt | /bin/echo process
-		result := s.Execute(ctx, "read /tmp/data.txt | /bin/echo")
+		// Pipe: read /tmp/data.txt | /tools/echo process
+		result := s.Execute(ctx, "read /tmp/data.txt | /tools/echo")
 		if result.Code != 0 {
 			t.Errorf("%s: pipe execute failed: %s", userStory, result.Output)
 		}
@@ -729,7 +731,7 @@ func TestVOSFuncFSIntegration(t *testing.T) {
 		})
 
 		// Execute newly registered function
-		result := s.Execute(ctx, "/bin/reverse hello")
+		result := s.Execute(ctx, "/tools/reverse hello")
 		if result.Code != 0 {
 			t.Errorf("%s: execute failed: %s", userStory, result.Output)
 		}
@@ -754,7 +756,7 @@ func TestVOSFuncFSIntegration(t *testing.T) {
 		}
 
 		// Verify it's no longer accessible
-		result := s.Execute(ctx, "/bin/greet")
+		result := s.Execute(ctx, "/tools/greet")
 		if result.Code == 0 {
 			t.Errorf("%s: execute should fail after unregister", userStory)
 		}

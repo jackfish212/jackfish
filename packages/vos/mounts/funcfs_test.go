@@ -159,7 +159,7 @@ func TestFuncFS_RegisterMultipleFunctionsViaVOS(t *testing.T) {
 		t.Fatalf("挂载失败: %v", err)
 	}
 
-	sh := v.Shell()
+	sh := v.Shell("test")
 
 	// 测试 echo 命令
 	result := sh.Execute(ctx, "/bin/echo hello world")

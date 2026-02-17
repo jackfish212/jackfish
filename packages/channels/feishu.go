@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
+	"log/slog"
 	"sync"
 
 	lark "github.com/larksuite/oapi-sdk-go/v3"
@@ -94,9 +94,11 @@ func (m *InboundMessage) GetReceiveID() string {
 // NewFeishuClient 创建飞书客户端
 func NewFeishuClient(appID, appSecret, verificationToken, encryptKey string) (*FeishuClient, error) {
 	if appID == "" || appSecret == "" {
+		slog.Error("Feishu client requires appID and appSecret")
 		return nil, fmt.Errorf("appID and appSecret are required")
 	}
 
+	slog.Debug("Creating Feishu client", "app_id", appID, "has_verify_token", verificationToken != "", "has_encrypt_key", encryptKey != "")
 	return &FeishuClient{
 		client:            lark.NewClient(appID, appSecret),
 		appID:             appID,
@@ -231,7 +233,7 @@ func (c *FeishuClient) Send(ctx context.Context, receiveID, receiveIDType, msgTy
 		return fmt.Errorf("api error: code=%d msg=%s", resp.Code, resp.Msg)
 	}
 
-	log.Printf("[Feishu] Message sent to %s: %s", receiveID, content)
+	slog.Info("Feishu message sent", "to", receiveID, "content", content)
 	return nil
 }
 
@@ -261,7 +263,7 @@ func (c *FeishuClient) replyMessage(ctx context.Context, messageID, msgType, con
 		return fmt.Errorf("api error: code=%d msg=%s", resp.Code, resp.Msg)
 	}
 
-	log.Printf("[Feishu] Replied to message %s: %s", messageID, content)
+	slog.Info("Feishu replied to message", "message_id", messageID, "content", content)
 	return nil
 }
 
@@ -280,17 +282,21 @@ func (c *FeishuClient) Start(ctx context.Context) error {
 	defer c.mu.Unlock()
 
 	if c.running {
+		slog.Warn("Feishu client already running", "app_id", c.appID)
 		return fmt.Errorf("client is already running")
 	}
 
 	if c.verificationToken == "" {
+		slog.Error("Feishu client requires verificationToken", "app_id", c.appID)
 		return fmt.Errorf("verificationToken is required for receiving messages")
 	}
 
+	slog.Debug("Starting Feishu WebSocket client", "app_id", c.appID)
 	runCtx, cancel := context.WithCancel(ctx)
 	c.cancel = cancel
 
 	// 创建事件分发器（encryptKey 可以为空字符串）
+	slog.Debug("Creating Feishu event dispatcher", "app_id", c.appID, "has_encrypt_key", c.encryptKey != "")
 	dispatcher := larkdispatcher.NewEventDispatcher(
 		c.verificationToken,
 		c.encryptKey,
@@ -298,6 +304,7 @@ func (c *FeishuClient) Start(ctx context.Context) error {
 	dispatcher.OnP2MessageReceiveV1(c.handleMessageReceive)
 
 	// 创建 WebSocket 客户端
+	slog.Debug("Creating Feishu WebSocket client", "app_id", c.appID)
 	c.wsClient = larkws.NewClient(
 		c.appID,
 		c.appSecret,
@@ -305,12 +312,13 @@ func (c *FeishuClient) Start(ctx context.Context) error {
 	)
 
 	c.running = true
-	log.Printf("[Feishu] WebSocket client started")
+	slog.Info("Feishu WebSocket client started", "app_id", c.appID)
 
 	// 启动 WebSocket
 	go func() {
+		slog.Debug("Feishu WebSocket goroutine starting", "app_id", c.appID)
 		if err := c.wsClient.Start(runCtx); err != nil {
-			log.Printf("[Feishu] WebSocket error: %v", err)
+			slog.Error("Feishu WebSocket error", "app_id", c.appID, "error", err)
 		}
 	}()
 
@@ -333,7 +341,7 @@ func (c *FeishuClient) Stop() error {
 
 	c.running = false
 	c.wsClient = nil
-	log.Printf("[Feishu] WebSocket client stopped")
+	slog.Info("Feishu WebSocket client stopped")
 
 	return nil
 }
@@ -341,6 +349,7 @@ func (c *FeishuClient) Stop() error {
 // handleMessageReceive 处理接收到的消息
 func (c *FeishuClient) handleMessageReceive(_ context.Context, event *larkim.P2MessageReceiveV1) error {
 	if event == nil || event.Event == nil || event.Event.Message == nil {
+		slog.Debug("Feishu received empty event")
 		return nil
 	}
 
@@ -349,6 +358,7 @@ func (c *FeishuClient) handleMessageReceive(_ context.Context, event *larkim.P2M
 
 	chatID := stringValue(message.ChatId)
 	if chatID == "" {
+		slog.Debug("Feishu message has no chat_id")
 		return nil
 	}
 
@@ -357,13 +367,18 @@ func (c *FeishuClient) handleMessageReceive(_ context.Context, event *larkim.P2M
 		senderID = "unknown"
 	}
 
+	slog.Debug("Feishu processing message", "chat_id", chatID, "sender_id", senderID)
+
 	// 获取发送者名称
 	senderName := ""
 	if senderID != "unknown" && sender != nil {
 		// 尝试从 sender 中获取名称
 		if sender.SenderId != nil && sender.SenderId.OpenId != nil {
+			slog.Debug("Feishu fetching user info", "open_id", *sender.SenderId.OpenId)
 			if name, err := c.GetUserInfo(context.Background(), *sender.SenderId.OpenId); err == nil && name != "" {
 				senderName = name
+			} else if err != nil {
+				slog.Debug("Feishu failed to get user info", "error", err)
 			}
 		}
 	}
@@ -399,7 +414,7 @@ func (c *FeishuClient) handleMessageReceive(_ context.Context, event *larkim.P2M
 		Metadata:    metadata,
 	}
 
-	log.Printf("[Feishu] Message received from %s in %s: %s", senderID, chatID, content)
+	slog.Info("Feishu message received", "sender", senderID, "chat", chatID, "content", content)
 
 	// 调用消息处理器
 	c.mu.RLock()

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -296,7 +297,7 @@ func (c *Client) streamResponse(body io.Reader, chunkCh chan<- llm.ChatStreamChu
 // handleError converts HTTP error to llm error.
 func (c *Client) handleError(statusCode int, body []byte) error {
 	// Log detailed error information for debugging
-	fmt.Printf("[OpenAI Error] Status: %d, Body: %s\n", statusCode, string(body))
+	slog.Debug("OpenAI error", "status", statusCode, "body", string(body))
 
 	var errResp errorResponse
 	if json.Unmarshal(body, &errResp) == nil && errResp.Error.Message != "" {

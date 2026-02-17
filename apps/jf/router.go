@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
-	"log"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
@@ -83,9 +83,9 @@ func (sb *StreamBuffer) tickFlush() {
 		sb.mu.Unlock()
 
 		if err := sb.client.ReplyText(sb.ctx, sb.msg, content); err != nil {
-			log.Printf("[Error] Failed to send buffered message: %v", err)
+			slog.Error("Failed to send buffered message", "error", err)
 		} else {
-			log.Printf("[Sent] Buffered message to %s: %s", sb.msg.GetReceiveID(), truncateString(content, 50))
+			slog.Info("Sent buffered message", "to", sb.msg.GetReceiveID(), "content", truncateString(content, 50))
 		}
 		return
 	}
@@ -95,9 +95,9 @@ func (sb *StreamBuffer) tickFlush() {
 		sb.mu.Unlock()
 
 		if err := sb.client.ReplyText(sb.ctx, sb.msg, "执行中..."); err != nil {
-			log.Printf("[Error] Failed to send 'executing' message: %v", err)
+			slog.Error("Failed to send 'executing' message", "error", err)
 		} else {
-			log.Printf("[Sent] Executing message to %s", sb.msg.GetReceiveID())
+			slog.Info("Sent executing message", "to", sb.msg.GetReceiveID())
 		}
 		return
 	}
@@ -116,9 +116,9 @@ func (sb *StreamBuffer) Close() {
 
 	if content != "" {
 		if err := sb.client.ReplyText(sb.ctx, sb.msg, content); err != nil {
-			log.Printf("[Error] Failed to send final buffered message: %v", err)
+			slog.Error("Failed to send final buffered message", "error", err)
 		} else {
-			log.Printf("[Sent] Final buffered message to %s: %s", sb.msg.GetReceiveID(), truncateString(content, 50))
+			slog.Info("Sent final buffered message", "to", sb.msg.GetReceiveID(), "content", truncateString(content, 50))
 		}
 	}
 }
@@ -141,7 +141,7 @@ func NewMessageRouter(agentMgr *AgentManager, shellCmds *ShellCommands, client *
 
 // HandleMessage 处理接收到的消息
 func (mr *MessageRouter) HandleMessage(msg *channels.InboundMessage) {
-	log.Printf("[Router] Received message from %s in %s: %s", msg.SenderID, msg.ChatID, msg.Content)
+	slog.Info("Router received message", "sender", msg.SenderID, "chat", msg.ChatID, "content", msg.Content)
 
 	// 检查是否是 Shell 命令
 	if strings.HasPrefix(msg.Content, "!") {
@@ -170,7 +170,7 @@ func (mr *MessageRouter) handleShellCommand(msg *channels.InboundMessage) {
 
 	// 发送回复
 	if err := mr.client.ReplyText(ctx, msg, result); err != nil {
-		log.Printf("[Router] Failed to reply: %v", err)
+		slog.Error("Router failed to reply", "error", err)
 	}
 }
 
@@ -190,7 +190,7 @@ func (mr *MessageRouter) sendDebugInfo(msg *channels.InboundMessage) {
 	}
 
 	if err := mr.client.ReplyText(ctx, msg, debugInfo); err != nil {
-		log.Printf("[Router] Failed to send debug info: %v", err)
+		slog.Error("Router failed to send debug info", "error", err)
 	}
 }
 
@@ -212,11 +212,11 @@ func (mr *MessageRouter) handleAgentMessage(msg *channels.InboundMessage) {
 
 	// 如果没有明确绑定但有可用 Agent，自动绑定并保存
 	if !hasExplicitBinding && agent != nil {
-		log.Printf("[Router] Auto-binding channel %s to agent %s", channelKey, agent.Name)
+		slog.Info("Router auto-binding channel to agent", "channel", channelKey, "agent", agent.Name)
 		// 保存到配置（需要获取 app_id）
 		if mr.shellCmds != nil {
 			appID := mr.shellCmds.GetFirstFeishuAppID()
-			log.Printf("[Router] Saving channel binding to config...")
+			slog.Debug("Router saving channel binding to config")
 			mr.shellCmds.SaveChannelBinding(channelKey, agent.Name, "feishu", appID)
 			// 同时更新内存中的绑定
 			mr.agentMgr.BindChannel(channelKey, config.ChannelAgentBinding{
@@ -231,11 +231,11 @@ func (mr *MessageRouter) handleAgentMessage(msg *channels.InboundMessage) {
 	}
 
 	if agent == nil {
-		log.Printf("[Router] No agent found for channel %s", channelKey)
+		slog.Warn("Router: No agent found for channel", "channel", channelKey)
 		return
 	}
 
-	log.Printf("[Router] Agent %s handling message", agent.Name)
+	slog.Info("Router: Agent handling message", "agent", agent.Name)
 
 	// 使用 Agent 处理消息
 	go handleAgentMessage(ctx, mr.client, msg, agent, channelKey)
@@ -243,7 +243,7 @@ func (mr *MessageRouter) handleAgentMessage(msg *channels.InboundMessage) {
 
 // handleAgentMessage 使用 Agent 处理消息
 func handleAgentMessage(ctx context.Context, client *channels.FeishuClient, msg *channels.InboundMessage, agent *Agent, channelKey string) {
-	log.Printf("[Agent] Starting to process message from %s", msg.SenderID)
+	slog.Debug("Agent starting to process message", "sender", msg.SenderID)
 
 	// 创建流缓冲区
 	buffer := NewStreamBuffer(ctx, client, msg)
@@ -259,25 +259,25 @@ func handleAgentMessage(ctx context.Context, client *channels.FeishuClient, msg 
 	// 启动发送 goroutine
 	go func() {
 		defer wg.Done()
-		log.Printf("[Agent] Output writer started")
+		slog.Debug("Agent output writer started")
 		for content := range outputChan {
-			log.Printf("[Agent] Writing to buffer: %s", truncateString(content, 30))
+			slog.Debug("Agent writing to buffer", "content", truncateString(content, 30))
 			buffer.Write(content)
 		}
-		log.Printf("[Agent] Output writer finished")
+		slog.Debug("Agent output writer finished")
 	}()
 
 	// 处理消息
-	log.Printf("[Agent] Calling agent.Process()")
+	slog.Debug("Agent calling Process()")
 	if err := agent.Process(ctx, msg.Content, outputChan); err != nil {
-		log.Printf("[Error] Agent processing failed: %v", err)
+		slog.Error("Agent processing failed", "error", err)
 		buffer.Write(fmt.Sprintf("\n[处理错误: %v]", err))
 	}
-	log.Printf("[Agent] Finished processing message")
+	slog.Debug("Agent finished processing message")
 
 	// 等待 goroutine 完全消费完 outputChan
 	wg.Wait()
-	log.Printf("[Agent] Output writer goroutine exited")
+	slog.Debug("Agent output writer goroutine exited")
 }
 
 // buildDebugInfo 构建调试信息

@@ -7,12 +7,14 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"log/slog"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/jackfish212/jackfish/channels"
 	"github.com/jackfish212/jackfish/config"
@@ -29,28 +31,93 @@ var (
 	configPath        = flag.String("config", "", "Config file path")
 	interactive       = flag.Bool("i", false, "Run in interactive mode")
 	dataDir           = flag.String("data_dir", "", "Data directory (default: ~/.jf)")
+	logLevel          = flag.String("log-level", "", "Log level: debug, info, warn, error (default: info)")
 )
+
+// initLogger 初始化全局日志器
+// 支持通过 level 参数控制日志级别
+// debug 级别会显示源码位置（文件名:行号）
+func initLogger(level string) {
+	var lvl slog.Level
+	switch strings.ToLower(level) {
+	case "debug":
+		lvl = slog.LevelDebug
+	case "info":
+		lvl = slog.LevelInfo
+	case "warn":
+		lvl = slog.LevelWarn
+	case "error":
+		lvl = slog.LevelError
+	default:
+		lvl = slog.LevelInfo
+	}
+
+	// debug 级别显示源码位置
+	opts := &slog.HandlerOptions{
+		Level:     lvl,
+		AddSource: lvl == slog.LevelDebug, // debug 模式显示源码位置
+		ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
+			// 格式化时间
+			if a.Key == slog.TimeKey {
+				if t, ok := a.Value.Any().(time.Time); ok {
+					a.Value = slog.StringValue(t.Format("2006-01-02T15:04:05.000"))
+				}
+			}
+			// 简化源码路径，只显示相对于项目根目录的路径
+			if a.Key == slog.SourceKey {
+				if src, ok := a.Value.Any().(*slog.Source); ok {
+					// 提取关键路径部分
+					shortPath := src.File
+					// 尝试提取 apps/jf 或 packages/xxx 部分
+					if idx := strings.Index(shortPath, "apps/"); idx != -1 {
+						shortPath = shortPath[idx:]
+					} else if idx := strings.Index(shortPath, "packages/"); idx != -1 {
+						shortPath = shortPath[idx:]
+					}
+					a.Value = slog.StringValue(fmt.Sprintf("%s:%d", shortPath, src.Line))
+				}
+			}
+			return a
+		},
+	}
+	handler := slog.NewTextHandler(os.Stderr, opts)
+	logger := slog.New(handler)
+
+	// 设置为默认 logger
+	slog.SetDefault(logger)
+
+	// 同时设置标准 log 的输出，保持兼容性
+	log.SetOutput(os.Stderr)
+}
 
 func main() {
 	flag.Parse()
 
-	fmt.Println("=== JF - Jack Fish ===")
-	fmt.Println("一个整合消息通道、VOS 和 LLM Agent 的常驻程序")
-	fmt.Println()
+	// 初始化日志
+	logLevelEnv := os.Getenv("LOG_LEVEL")
+	effectiveLogLevel := *logLevel
+	if effectiveLogLevel == "" {
+		effectiveLogLevel = logLevelEnv
+	}
+	initLogger(effectiveLogLevel)
+
+	slog.Info("=== JF - Jack Fish ===")
+	slog.Info("一个整合消息通道、VOS 和 LLM Agent 的常驻程序")
+
 	// 设置 data_dir
 	config.SetDataDir(*dataDir)
-	fmt.Printf("[Info] Using data_dir: %s\n", config.GetDataDir())
+	slog.Info("Using data_dir", "path", config.GetDataDir())
 
 	// 加载配置
 	cfg, err := config.LoadConfig()
 	if err != nil {
-		log.Printf("[Warning] Failed to load config: %v", err)
+		slog.Warn("Failed to load config, using default", "error", err)
 		cfg = config.DefaultConfig()
 	}
 
 	// 检查是否有协议配置
 	if !cfg.HasModels() {
-		fmt.Println("【首次启动】未找到协议配置，进入交互式配置...")
+		slog.Info("首次启动，未找到协议配置，进入交互式配置...")
 		reader := bufio.NewReader(os.Stdin)
 		cfg, err = InteractiveConfig(cfg, reader)
 		if err != nil {
@@ -125,7 +192,7 @@ func main() {
 		go func(c *channels.FeishuClient) {
 			ctx := context.Background()
 			if err := c.Start(ctx); err != nil {
-				log.Printf("[Warning] Failed to start Feishu client: %v", err)
+				slog.Warn("Failed to start Feishu client", "error", err)
 			}
 		}(client)
 	}
@@ -147,10 +214,12 @@ func main() {
 // Phase 1: VOS 初始化
 // 创建虚拟操作系统，挂载系统目录（/docs, /system, /tmp, /etc）
 func initVOS() (*vos.VirtualOS, error) {
-	fmt.Println("[Phase 1/3] 初始化 VOS...")
+	slog.Info("[Phase 1/3] 初始化 VOS...")
+	slog.Debug("Creating VOS instance with logger")
 
 	v := vos.New()
 
+	slog.Debug("Mounting /docs (memory filesystem)")
 	// 挂载文档目录（内存文件系统）
 	docs := mounts.NewMemFS(vos.PermRW)
 	docs.AddFile("readme.md", []byte(`# JF Shell 帮助
@@ -177,9 +246,11 @@ JF 提供以下 Shell 命令：
 `), vos.PermRO)
 	v.Mount("/docs", docs)
 
+	slog.Debug("Mounting /system (memory filesystem)")
 	// 挂载系统信息目录
 	system := mounts.NewMemFS(vos.PermRO)
 	configDir := getConfigDir()
+	slog.Debug("Config directory", "path", configDir)
 	system.AddFile("version.txt", []byte(fmt.Sprintf(`JF Version 1.0.0
 Build: %s
 Go Version: %s
@@ -187,28 +258,33 @@ Config Dir: %s
 `, "2024-02-15", runtime.Version(), configDir)), vos.PermRO)
 	v.Mount("/system", system)
 
+	slog.Debug("Mounting /tmp (memory filesystem)")
 	// 挂载临时目录（可写）
 	tmp := mounts.NewMemFS(vos.PermRW)
 	v.Mount("/tmp", tmp)
 
+	slog.Debug("Mounting /etc (local filesystem)")
 	// 挂载配置目录到 /etc（只读）
 	if _, err := os.Stat(configDir); err == nil {
 		v.Mount("/etc", mounts.NewLocalFS(configDir, vos.PermRO))
 	}
 
-	fmt.Printf("[Phase 1/3] VOS 初始化完成\n")
+	slog.Info("[Phase 1/3] VOS 初始化完成")
 	return v, nil
 }
 
 // Phase 2: Agent 初始化
 // 为每个配置的 agent 创建 home/<name> 目录并挂载到 VOS
 func initAgents(v *vos.VirtualOS, cfg *config.Config, providerMgr *ProviderManager) (*AgentManager, error) {
-	fmt.Println("[Phase 2/3] 初始化 Agents...")
+	slog.Info("[Phase 2/3] 初始化 Agents...")
+	slog.Debug("Creating AgentManager instance")
 
 	agentMgr := NewAgentManager()
 
+	slog.Debug("Processing agent configurations", "count", len(cfg.Agents))
 	// 为所有配置的 agent 创建 Agent
 	for _, agentConfig := range cfg.Agents {
+		slog.Debug("Creating agent", "name", agentConfig.Name, "provider", agentConfig.Provider, "model", agentConfig.Model)
 		_, err := CreateAgent(v, agentMgr, cfg, providerMgr,
 			agentConfig.Name,
 			agentConfig.Provider,
@@ -217,17 +293,19 @@ func initAgents(v *vos.VirtualOS, cfg *config.Config, providerMgr *ProviderManag
 			false, // 初始化时不重复保存配置
 		)
 		if err != nil {
-			log.Printf("[Warning] Failed to create agent %s: %v", agentConfig.Name, err)
+			slog.Warn("Failed to create agent", "name", agentConfig.Name, "error", err)
 			continue
 		}
-		fmt.Printf("[Phase 2/3] 挂载 /home/%s\n", agentConfig.Name)
+		slog.Debug("Agent home directory mounted", "agent", agentConfig.Name, "path", "/home/"+agentConfig.Name)
 	}
 
 	// 如果没有 Agent，创建默认 Agent
 	if len(agentMgr.ListAgents()) == 0 {
+		slog.Debug("No agents found, creating default agent")
 		defaultModel := cfg.GetDefaultModel()
 		if defaultModel != nil && len(defaultModel.Models) > 0 {
 			defaultModelName := defaultModel.Models[0]
+			slog.Debug("Using default model", "provider", defaultModel.Provider, "model", defaultModelName)
 			_, err := CreateAgent(v, agentMgr, cfg, providerMgr,
 				"main",
 				defaultModel.Provider,
@@ -236,35 +314,44 @@ func initAgents(v *vos.VirtualOS, cfg *config.Config, providerMgr *ProviderManag
 				true, // 保存配置
 			)
 			if err != nil {
-				log.Printf("[Warning] Failed to create default agent: %v", err)
+				slog.Error("Failed to create default agent", "error", err)
 			}
+		} else {
+			slog.Warn("No default model available for creating default agent")
 		}
 	}
 
 	// 初始化 channel -> agent 映射
+	slog.Debug("Loading channel-agent bindings from config", "count", len(cfg.Gateway.ChannelAgents))
 	agentMgr.SetChannelAgentsFromConfig(cfg.Gateway.ChannelAgents)
 
-	fmt.Printf("[Phase 2/3] Agents 初始化完成，共 %d 个\n", len(agentMgr.ListAgents()))
+	slog.Info("[Phase 2/3] Agents 初始化完成", "count", len(agentMgr.ListAgents()))
 	return agentMgr, nil
 }
 
 // ensureAgentHomeDir 确保 agent 的 home 目录存在，并创建基础文件
 func ensureAgentHomeDir(agentName, homeDir string) error {
+	slog.Debug("Ensuring agent home directory", "agent", agentName, "path", homeDir)
 	memoryDir := filepath.Join(homeDir, "memory")
 
 	// 创建 home 目录
 	if err := os.MkdirAll(homeDir, 0755); err != nil {
+		slog.Error("Failed to create home directory", "path", homeDir, "error", err)
 		return fmt.Errorf("failed to create home directory: %w", err)
 	}
+	slog.Debug("Created home directory", "path", homeDir)
 
 	// 创建 memory 目录
 	if err := os.MkdirAll(memoryDir, 0755); err != nil {
+		slog.Error("Failed to create memory directory", "path", memoryDir, "error", err)
 		return fmt.Errorf("failed to create memory directory: %w", err)
 	}
+	slog.Debug("Created memory directory", "path", memoryDir)
 
 	// 如果 AGENT.md 不存在，创建它
 	agentMDPath := filepath.Join(memoryDir, "AGENT.md")
 	if _, err := os.Stat(agentMDPath); os.IsNotExist(err) {
+		slog.Debug("Creating default AGENT.md", "path", agentMDPath)
 		agentMD := fmt.Sprintf(`# %s
 
 ## 角色
@@ -282,6 +369,7 @@ func ensureAgentHomeDir(agentName, homeDir string) error {
 - 提供准确信息
 `, agentName)
 		if err := os.WriteFile(agentMDPath, []byte(agentMD), 0644); err != nil {
+			slog.Error("Failed to create AGENT.md", "path", agentMDPath, "error", err)
 			return fmt.Errorf("failed to create AGENT.md: %w", err)
 		}
 	}
@@ -289,6 +377,7 @@ func ensureAgentHomeDir(agentName, homeDir string) error {
 	// 如果 SOUL.md 不存在，创建它
 	soulMDPath := filepath.Join(memoryDir, "SOUL.md")
 	if _, err := os.Stat(soulMDPath); os.IsNotExist(err) {
+		slog.Debug("Creating default SOUL.md", "path", soulMDPath)
 		soulMD := `# 灵魂
 
 ## 核心特质
@@ -303,6 +392,7 @@ func ensureAgentHomeDir(agentName, homeDir string) error {
 - 专业友好
 `
 		if err := os.WriteFile(soulMDPath, []byte(soulMD), 0644); err != nil {
+			slog.Error("Failed to create SOUL.md", "path", soulMDPath, "error", err)
 			return fmt.Errorf("failed to create SOUL.md: %w", err)
 		}
 	}
@@ -320,11 +410,14 @@ func loadAgentPrompt(agentName string) (string, error) {
 	homeDir := filepath.Join(getConfigDir(), "home", agentName)
 	agentMDPath := filepath.Join(homeDir, "memory", "AGENT.md")
 
+	slog.Debug("Loading agent prompt", "agent", agentName, "path", agentMDPath)
 	data, err := os.ReadFile(agentMDPath)
 	if err != nil {
+		slog.Error("Failed to read AGENT.md", "path", agentMDPath, "error", err)
 		return "", fmt.Errorf("failed to read AGENT.md: %w", err)
 	}
 
+	slog.Debug("Agent prompt loaded", "agent", agentName, "length", len(data))
 	return strings.TrimSpace(string(data)), nil
 }
 
@@ -338,18 +431,25 @@ func loadAgentPrompt(agentName string) (string, error) {
 //
 // 返回: 创建的 Agent 和错误
 func CreateAgent(v *vos.VirtualOS, agentMgr *AgentManager, cfg *config.Config, providerMgr *ProviderManager, name string, providerName string, modelName string, maxTurns int, saveConfig bool) (*Agent, error) {
+	slog.Debug("Creating agent", "name", name, "provider", providerName, "model", modelName, "maxTurns", maxTurns)
+
 	// 1. 检查/创建 agent 的 home 目录
 	homeDir := filepath.Join(getConfigDir(), "home", name)
+	slog.Debug("Agent home directory", "path", homeDir)
 	if err := ensureAgentHomeDir(name, homeDir); err != nil {
 		return nil, fmt.Errorf("failed to create home directory: %w", err)
 	}
 
 	// 2. 挂载 home 目录到 VOS
-	v.Mount("/home/"+name, mounts.NewLocalFS(homeDir, vos.PermRW))
+	mountPath := "/home/" + name
+	slog.Debug("Mounting home directory to VOS", "mount_path", mountPath, "source", homeDir)
+	v.Mount(mountPath, mounts.NewLocalFS(homeDir, vos.PermRW))
 
 	// 3. 获取协议配置
+	slog.Debug("Looking up protocol config", "provider", providerName, "model", modelName)
 	protocolConfig := cfg.GetProtocolByModel(providerName, modelName)
 	if protocolConfig == nil {
+		slog.Error("Protocol config not found", "provider", providerName, "model", modelName)
 		return nil, fmt.Errorf("protocol not found: provider=%s, model=%s", providerName, modelName)
 	}
 
@@ -358,25 +458,31 @@ func CreateAgent(v *vos.VirtualOS, agentMgr *AgentManager, cfg *config.Config, p
 	if err != nil {
 		return nil, fmt.Errorf("failed to load agent prompt: %w", err)
 	}
+	slog.Debug("System prompt loaded", "length", len(systemPrompt))
 
 	// 5. 创建 LLM 客户端
+	slog.Debug("Creating LLM client", "provider", providerName)
 	client, err := providerMgr.CreateClient(protocolConfig, modelName)
 	if err != nil {
+		slog.Error("Failed to create LLM client", "provider", providerName, "error", err)
 		return nil, fmt.Errorf("failed to create LLM client: %w", err)
 	}
 
 	// 6. 创建 Agent
 	if maxTurns <= 0 {
 		maxTurns = 20
+		slog.Debug("Using default maxTurns", "maxTurns", maxTurns)
 	}
 	agent := NewAgent(v, name, providerName, modelName, systemPrompt, maxTurns, client)
 	agent.Reset()
 
 	// 7. 注册 Agent
+	slog.Debug("Registering agent", "name", name)
 	agentMgr.RegisterAgent(agent)
 
 	// 8. 保存配置（可选）
 	if saveConfig {
+		slog.Debug("Saving agent to config", "name", name)
 		cfg.AddAgent(config.AgentConfig{
 			Name:     name,
 			Provider: providerName,
@@ -386,19 +492,21 @@ func CreateAgent(v *vos.VirtualOS, agentMgr *AgentManager, cfg *config.Config, p
 		config.SaveConfig(cfg)
 	}
 
-	log.Printf("[Info] Created agent: %s (provider: %s, model: %s)", name, providerName, modelName)
+	slog.Info("Created agent", "name", name, "provider", providerName, "model", modelName)
 	return agent, nil
 }
 
 // Phase 3: Channel 初始化
 // 创建 channel 客户端并启动监听
 func initChannels(cfg *config.Config) ([]*channels.FeishuClient, error) {
-	fmt.Println("[Phase 3/3] 初始化 Channels...")
+	slog.Info("[Phase 3/3] 初始化 Channels...")
 
+	slog.Debug("Loading Feishu config")
 	feishuConfig := getFeishuConfig(cfg)
 
 	var clients []*channels.FeishuClient
 	if feishuConfig != nil && feishuConfig.AppID != "" {
+		slog.Debug("Creating Feishu client", "app_id", feishuConfig.AppID)
 		client, err := channels.NewFeishuClient(
 			feishuConfig.AppID,
 			feishuConfig.AppSecret,
@@ -406,17 +514,21 @@ func initChannels(cfg *config.Config) ([]*channels.FeishuClient, error) {
 			feishuConfig.EncryptKey,
 		)
 		if err != nil {
+			slog.Error("Failed to create Feishu client", "app_id", feishuConfig.AppID, "error", err)
 			return nil, fmt.Errorf("failed to create Feishu client for app_id %s: %w", feishuConfig.AppID, err)
 		}
 		clients = append(clients, client)
-		log.Printf("[Info] Created Feishu client for app_id: %s", feishuConfig.AppID)
+		slog.Info("Created Feishu client", "app_id", feishuConfig.AppID)
+	} else {
+		slog.Warn("No Feishu config found")
 	}
 
 	if len(clients) == 0 {
+		slog.Error("No Feishu clients created")
 		return nil, errors.New("no Feishu clients created. Please check your configuration.")
 	}
 
-	fmt.Printf("[Phase 3/3] Channels 初始化完成，共 %d 个\n", len(clients))
+	slog.Info("[Phase 3/3] Channels 初始化完成", "count", len(clients))
 	return clients, nil
 }
 
@@ -424,6 +536,7 @@ func initChannels(cfg *config.Config) ([]*channels.FeishuClient, error) {
 func getFeishuConfig(cfg *config.Config) *config.FeishuAppConfig {
 	// 命令行 flag 优先
 	if *appID != "" {
+		slog.Debug("Using Feishu config from command line flags")
 		return &config.FeishuAppConfig{
 			AppID:             *appID,
 			AppSecret:         *appSecret,
@@ -434,6 +547,7 @@ func getFeishuConfig(cfg *config.Config) *config.FeishuAppConfig {
 
 	// 环境变量
 	if os.Getenv("FEISHU_APP_ID") != "" {
+		slog.Debug("Using Feishu config from environment variables")
 		return &config.FeishuAppConfig{
 			AppID:             os.Getenv("FEISHU_APP_ID"),
 			AppSecret:         os.Getenv("FEISHU_APP_SECRET"),
@@ -444,9 +558,11 @@ func getFeishuConfig(cfg *config.Config) *config.FeishuAppConfig {
 
 	// 使用配置文件（先尝试新结构）
 	if fc := cfg.GetFeishuConfig(); fc != nil {
+		slog.Debug("Using Feishu config from config file")
 		return fc
 	}
 
+	slog.Debug("No Feishu config available")
 	return nil
 }
 
@@ -457,18 +573,18 @@ func runInteractiveMode(client *channels.FeishuClient) {
 		log.Fatal("FEISHU_OPEN_ID is required for interactive mode")
 	}
 
-	log.Printf("[Interactive Mode] Sending messages to Open ID: %s", openID)
-	log.Printf("[Info] Type your message and press Enter to send")
-	log.Printf("[Info] Type 'quit' or 'exit' to stop")
+	slog.Info("Interactive Mode: Sending messages to Open ID", "open_id", openID)
+	slog.Info("Type your message and press Enter to send")
+	slog.Info("Type 'quit' or 'exit' to stop")
 
 	ctx := context.Background()
 	reader := bufio.NewReader(os.Stdin)
 
 	// 尝试启动 WebSocket 监听
 	if err := client.Start(ctx); err != nil {
-		log.Printf("[Warning] Failed to start WebSocket: %v", err)
+		slog.Warn("Failed to start WebSocket", "error", err)
 	} else {
-		log.Printf("[Info] WebSocket listener started")
+		slog.Info("WebSocket listener started")
 	}
 
 	// 消息发送循环
@@ -476,7 +592,7 @@ func runInteractiveMode(client *channels.FeishuClient) {
 		fmt.Print("> ")
 		text, err := reader.ReadString('\n')
 		if err != nil {
-			log.Printf("[Error] Failed to read input: %v", err)
+			slog.Error("Failed to read input", "error", err)
 			continue
 		}
 
@@ -486,15 +602,15 @@ func runInteractiveMode(client *channels.FeishuClient) {
 		}
 
 		if text == "quit" || text == "exit" {
-			log.Println("[Exiting] Goodbye!")
+			slog.Info("Exiting: Goodbye!")
 			break
 		}
 
 		// 发送消息
 		if err := client.Send(ctx, openID, channels.ReceiveIDTypeOpenID, channels.MsgTypeText, text); err != nil {
-			log.Printf("[Error] Failed to send message: %v", err)
+			slog.Error("Failed to send message", "error", err)
 		} else {
-			log.Printf("[Sent] To %s: %s", openID, text)
+			slog.Info("Sent message", "to", openID, "content", text)
 		}
 	}
 
@@ -503,20 +619,20 @@ func runInteractiveMode(client *channels.FeishuClient) {
 
 // runWebSocketMode 运行 WebSocket 监听模式
 func runWebSocketMode(clients []*channels.FeishuClient) {
-	log.Printf("[Starting] WebSocket connections to Feishu for %d app(s)...", len(clients))
-	log.Printf("[Info] Send a message to the bot to start chatting")
-	log.Printf("[Info] Press Ctrl+C to stop")
+	slog.Info("Starting WebSocket connections to Feishu", "count", len(clients))
+	slog.Info("Send a message to the bot to start chatting")
+	slog.Info("Press Ctrl+C to stop")
 
 	// 等待中断信号
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
 	<-sigCh
 
-	log.Println("[Stopping] Shutting down...")
+	slog.Info("Stopping: Shutting down...")
 	for _, client := range clients {
 		client.Stop()
 	}
-	log.Println("[Stopped] Bye!")
+	slog.Info("Stopped: Bye!")
 }
 
 // checkDuplicateAgentNames 检查配置中 agent name 是否有重复

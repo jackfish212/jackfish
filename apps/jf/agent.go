@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 
@@ -65,6 +66,8 @@ func (a *Agent) Reset() {
 
 // Process 处理用户消息并写入输出通道
 func (a *Agent) Process(ctx context.Context, userMessage string, outputChan chan<- string) error {
+	slog.Debug("Agent processing message", "agent", a.Name, "message_len", len(userMessage))
+
 	// 无状态模式：只使用 system prompt + 当前用户消息，不保留历史
 	a.msgMu.Lock()
 	messages := []llm.Message{
@@ -74,38 +77,46 @@ func (a *Agent) Process(ctx context.Context, userMessage string, outputChan chan
 	a.msgMu.Unlock()
 
 	maxRounds := a.MaxTurns
+	slog.Debug("Agent starting processing loop", "agent", a.Name, "max_rounds", maxRounds)
 
 	for round := 1; round <= maxRounds; round++ {
+		slog.Debug("Agent LLM round", "agent", a.Name, "round", round, "max_rounds", maxRounds)
+
 		// 发送请求到 LLM
 		req := llm.NewChatRequest(a.Model, messages).WithTools(a.tools)
 
 		// 使用非流式输出
 		resp, err := a.llm.Chat(ctx, req)
 		if err != nil {
-			fmt.Printf("[Agent] LLM chat error: %v\n", err)
+			slog.Error("Agent LLM chat error", "agent", a.Name, "error", err)
 			return fmt.Errorf("chat failed: %w", err)
 		}
 
 		// 发送文本响应
 		if resp.Message.Content != "" {
+			slog.Debug("Agent sending text response", "agent", a.Name, "content_len", len(resp.Message.Content))
 			outputChan <- resp.Message.Content
 		}
 
 		// 检查是否有工具调用
 		if len(resp.Message.ToolCalls) == 0 {
 			// 没有工具调用，完成
+			slog.Debug("Agent completed (no tool calls)", "agent", a.Name, "round", round)
 			close(outputChan)
 			return nil
 		}
 
 		// 执行工具调用
+		slog.Debug("Agent executing tool calls", "agent", a.Name, "count", len(resp.Message.ToolCalls))
 		var toolResults strings.Builder
 		toolResults.WriteString(fmt.Sprintf("\n[工具调用，共 %d 个]\n", len(resp.Message.ToolCalls)))
 		for i, tc := range resp.Message.ToolCalls {
+			slog.Debug("Agent executing tool", "agent", a.Name, "tool", tc.Name, "args", tc.Args)
 			toolResults.WriteString(fmt.Sprintf("%d. %s\n", i+1, tc.Name))
 
 			commandArg, ok := tc.Args["command"].(string)
 			if !ok {
+				slog.Warn("Agent tool call: invalid command argument", "agent", a.Name, "tool", tc.Name)
 				toolResults.WriteString("   错误: 无效的命令参数\n")
 				continue
 			}
@@ -114,6 +125,7 @@ func (a *Agent) Process(ctx context.Context, userMessage string, outputChan chan
 
 			// 执行命令
 			result := a.executeShellCommand(ctx, commandArg)
+			slog.Debug("Agent tool result", "agent", a.Name, "tool", tc.Name, "result_len", len(result))
 			toolResults.WriteString(fmt.Sprintf("   结果:\n%s\n", indentText(result, "   ")))
 
 			// 无状态模式：将工具结果直接追加到当前消息列表
@@ -128,6 +140,7 @@ func (a *Agent) Process(ctx context.Context, userMessage string, outputChan chan
 		outputChan <- toolResults.String()
 	}
 
+	slog.Warn("Agent reached max rounds", "agent", a.Name, "max_rounds", maxRounds)
 	close(outputChan)
 	return nil
 }
