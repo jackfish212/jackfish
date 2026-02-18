@@ -620,7 +620,7 @@ func TestVOSFuncFSIntegration(t *testing.T) {
 	funcFS := mounts.NewFuncFS()
 
 	// Register a greet function
-	funcFS.RegisterFunc("greet", func(_ context.Context, args []string, stdin string) (string, error) {
+	funcFS.AddFunc("greet", func(_ context.Context, args []string, stdin string) (string, error) {
 		name := "World"
 		if len(args) > 0 {
 			name = strings.Join(args, " ")
@@ -632,7 +632,7 @@ func TestVOSFuncFSIntegration(t *testing.T) {
 	})
 
 	// Register an echo function
-	funcFS.RegisterFunc("echo", func(_ context.Context, args []string, stdin string) (string, error) {
+	funcFS.AddFunc("echo", func(_ context.Context, args []string, stdin string) (string, error) {
 		result := strings.Join(args, " ")
 		if stdin != "" {
 			result += " | stdin: " + stdin
@@ -720,7 +720,7 @@ func TestVOSFuncFSIntegration(t *testing.T) {
 		userStory := "用户想要在运行时添加新的函数"
 
 		// Register a new function
-		funcFS.RegisterFunc("reverse", func(_ context.Context, args []string, stdin string) (string, error) {
+		funcFS.AddFunc("reverse", func(_ context.Context, args []string, stdin string) (string, error) {
 			input := strings.Join(args, " ")
 			runes := []rune(input)
 			for i, j := 0, len(runes)-1; i < j; i, j = i+1, j-1 {
@@ -750,8 +750,8 @@ func TestVOSFuncFSIntegration(t *testing.T) {
 	t.Run("注销函数后无法访问", func(t *testing.T) {
 		userStory := "用户想要移除不再需要的函数"
 
-		// Unregister a function
-		removed := funcFS.UnregisterFunc("greet")
+		// Remove a function
+		removed := funcFS.RemoveFunc("greet")
 		if !removed {
 			t.Errorf("%s: unregister should return true", userStory)
 		}

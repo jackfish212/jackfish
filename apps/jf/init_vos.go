@@ -84,6 +84,17 @@ JF 提供以下 Shell 命令：
 		}
 	}
 
+	// 挂载 /var 到本地文件系统
+	varDir := filepath.Join(config.GetDataDir(), "var")
+	slog.Debug("Ensuring /var directory exists", "path", varDir)
+	if err := os.MkdirAll(varDir, 0755); err != nil {
+		slog.Error("Failed to create /var directory", "path", varDir, "error", err)
+		return nil, nil, fmt.Errorf("failed to create /var directory: %w", err)
+	}
+	slog.Debug("Mounting /var (local filesystem)", "source", varDir)
+	varFS := mounts.NewLocalFS(varDir, vos.PermRW)
+	v.Mount("/var", varFS)
+
 	slog.Info("[Phase 1/3] VOS 初始化完成")
 	return v, rootFS, nil
 }
