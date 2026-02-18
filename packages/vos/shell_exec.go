@@ -9,6 +9,25 @@ import (
 	"strings"
 )
 
+// execEnv builds the environment map for command execution.
+// It includes standard shell variables plus any JF_* variables set by the application.
+func (s *Shell) execEnv() map[string]string {
+	env := map[string]string{
+		"PWD":  s.Env.Get("PWD"),
+		"PATH": s.Env.Get("PATH"),
+		"USER": s.Env.Get("USER"),
+		"HOME": s.Env.Get("HOME"),
+	}
+	// Include JF_* variables for channel context
+	if jfChannel := s.Env.Get("JF_CHANNEL"); jfChannel != "" {
+		env["JF_CHANNEL"] = jfChannel
+	}
+	if jfTo := s.Env.Get("JF_TO"); jfTo != "" {
+		env["JF_TO"] = jfTo
+	}
+	return env
+}
+
 // executeSingleStream runs a single command and returns streaming output.
 // Success returns (io.ReadCloser, nil); failure returns (nil, *ExecResult).
 func (s *Shell) executeSingleStream(ctx context.Context, cmdLine string, stdin io.Reader) (io.ReadCloser, *ExecResult) {
@@ -54,12 +73,7 @@ func (s *Shell) executeSingleStream(ctx context.Context, cmdLine string, stdin i
 		if lsErr != nil {
 			return nil, &ExecResult{Output: lsErr.Error() + "\n", Code: 1}
 		}
-		ctx = WithEnv(ctx, map[string]string{
-			"PWD":  s.Env.Get("PWD"),
-			"PATH": s.Env.Get("PATH"),
-			"USER": s.Env.Get("USER"),
-			"HOME": s.Env.Get("HOME"),
-		})
+		ctx = WithEnv(ctx, s.execEnv())
 		rc, execErr := s.vos.Exec(ctx, lsPath, []string{path}, nil)
 		if execErr != nil {
 			return nil, &ExecResult{Output: fmt.Sprintf("ls: %v\n", execErr), Code: 1}
@@ -67,12 +81,7 @@ func (s *Shell) executeSingleStream(ctx context.Context, cmdLine string, stdin i
 		return rc, nil
 	}
 
-	ctx = WithEnv(ctx, map[string]string{
-		"PWD":  s.Env.Get("PWD"),
-		"PATH": s.Env.Get("PATH"),
-		"USER": s.Env.Get("USER"),
-		"HOME": s.Env.Get("HOME"),
-	})
+	ctx = WithEnv(ctx, s.execEnv())
 	rc, execErr := s.vos.Exec(ctx, path, cmdArgs, stdin)
 	if execErr != nil {
 		return nil, &ExecResult{Output: fmt.Sprintf("%s: %v\n", cmd, execErr), Code: 1}
@@ -135,12 +144,7 @@ func (s *Shell) executeSingle(ctx context.Context, cmdLine string, stdin io.Read
 		if lsErr != nil {
 			return &ExecResult{Output: lsErr.Error() + "\n", Code: 1}
 		}
-		ctx = WithEnv(ctx, map[string]string{
-			"PWD":  s.Env.Get("PWD"),
-			"PATH": s.Env.Get("PATH"),
-			"USER": s.Env.Get("USER"),
-			"HOME": s.Env.Get("HOME"),
-		})
+		ctx = WithEnv(ctx, s.execEnv())
 		rc, execErr := s.vos.Exec(ctx, lsPath, []string{path}, nil)
 		if execErr != nil {
 			return &ExecResult{Output: fmt.Sprintf("ls: %v\n", execErr), Code: 1}
@@ -155,12 +159,7 @@ func (s *Shell) executeSingle(ctx context.Context, cmdLine string, stdin io.Read
 		return &ExecResult{Output: output}
 	}
 
-	ctx = WithEnv(ctx, map[string]string{
-		"PWD":  s.Env.Get("PWD"),
-		"PATH": s.Env.Get("PATH"),
-		"USER": s.Env.Get("USER"),
-		"HOME": s.Env.Get("HOME"),
-	})
+	ctx = WithEnv(ctx, s.execEnv())
 	rc, execErr := s.vos.Exec(ctx, path, cmdArgs, stdin)
 	if execErr != nil {
 		errMsg := fmt.Sprintf("%s: %v\n", cmd, execErr)

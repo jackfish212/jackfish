@@ -15,7 +15,12 @@ type InboundMessage struct {
 
 // OutboundMessage 出站消息（系统内部 → 外部 IM）
 type OutboundMessage struct {
-	ChannelKey     string // 目标路由键，如 "feishu:oc_xxx"
+	Channel        string // 渠道类型，如 "feishu"
+	ChatID         string // 聊天 ID，如 "oc_xxx"
 	Content        string // 消息内容
 	ReplyMessageID string // 回复的消息 ID（可选，空则为新消息）
+
+	// ChannelKey 是 Channel:ChatID 的组合，用于向后兼容和日志
+	// 读取时优先使用 Channel 和 ChatID
+	ChannelKey string
 }

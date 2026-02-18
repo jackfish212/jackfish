@@ -25,6 +25,7 @@ var (
 	encryptKey        = flag.String("encrypt-key", "", "Feishu Encrypt Key (optional, for encrypted events)")
 	configPath        = flag.String("config", "", "Config file path")
 	interactive       = flag.Bool("i", false, "Run in interactive mode")
+	terminalMode      = flag.Bool("terminal", false, "Run in terminal channel mode (local CLI)")
 	dataDir           = flag.String("data_dir", "", "Data directory (default: ~/.jf)")
 	logLevel          = flag.String("log-level", "", "Log level: debug, info, warn, error (default: info)")
 )
@@ -161,7 +162,7 @@ func main() {
 	// ============================================================================
 	// Phase 3: Channel 初始化
 	// ============================================================================
-	clients, err := initChannels(cfg)
+	clients, err := initChannels(cfg, *terminalMode)
 	if err != nil {
 		log.Fatalf("Failed to init Channels: %v", err)
 	}
@@ -190,38 +191,56 @@ func main() {
 	// 创建 Shell 命令封装
 	shellCmds := NewShellCommands(v, user, vosHomePath, agentMgr, providerMgr, cfg)
 
-	// 构建 channelKey → FeishuClient 的映射，供 outbound dispatcher 使用
-	clientMap := make(map[string]*channels.FeishuClient)
+	// 构建 channelKey → Channel 的映射，供 outbound dispatcher 使用
+	clientMap := make(map[string]channels.Channel)
 
-	// 为每个飞书客户端设置消息处理器并启动监听
-	var interactiveClient *channels.FeishuClient
-	for i, client := range clients {
-		// FeishuClient 收到消息后发布到 bus inbound
+	// 确定当前通道类型和 key 前缀
+	var channelType string
+	var channelPrefix string
+	if *terminalMode {
+		channelType = "terminal"
+		channelPrefix = "terminal"
+	} else {
+		channelType = "feishu"
+		channelPrefix = "feishu"
+	}
+
+	// 为每个客户端设置消息处理器并启动监听
+	var interactiveFeishuClient *channels.FeishuClient
+	for _, client := range clients {
+		// 根据通道类型设置消息处理器
+		currentChannelType := channelType
+		currentChannelPrefix := channelPrefix
+
+		// 检查是否是 FeishuClient（用于交互模式）
+		if feishuClient, ok := client.(*channels.FeishuClient); ok {
+			interactiveFeishuClient = feishuClient
+			currentChannelType = "feishu"
+			currentChannelPrefix = "feishu"
+		}
+
+		// 客户端收到消息后发布到 bus inbound
 		client.SetMessageHandler(func(msg *channels.InboundMessage) {
 			msgBus.PublishInbound(bus.InboundMessage{
-				Channel:    "feishu",
+				Channel:    currentChannelType,
 				ChatID:     msg.ChatID,
 				ChatType:   msg.ChatType,
 				SenderID:   msg.SenderID,
 				SenderName: msg.SenderName,
 				Content:    msg.Content,
 				MessageID:  msg.MessageID,
-				ChannelKey: "feishu:" + msg.ChatID,
+				ChannelKey: currentChannelPrefix + ":" + msg.ChatID,
 				Metadata:   msg.Metadata,
 			})
 		})
 
-		if i == 0 {
-			interactiveClient = client
-		}
+		// 将 client 注册到 map
+		clientMap[currentChannelPrefix] = client
 
-		// 将 client 注册到 map（后续通过 ChannelKey 前缀查找）
-		clientMap["feishu"] = client
-
-		// 启动 WebSocket 监听（后台运行）
-		go func(c *channels.FeishuClient) {
+		// 启动客户端（后台运行）
+		go func(c channels.Channel) {
 			if err := c.Start(ctx); err != nil {
-				slog.Warn("Failed to start Feishu client", "error", err)
+				slog.Warn("Failed to start client", "error", err)
 			}
 		}(client)
 	}
@@ -230,7 +249,7 @@ func main() {
 	// 每个 Router 只处理属于自己 client 的消息
 	go func() {
 		// 目前只有一个 router（对应第一个 client）
-		router := NewMessageRouter(agentMgr, shellCmds, clients[0], msgBus)
+		router := NewMessageRouter(agentMgr, shellCmds, clients[0], channelPrefix, msgBus)
 		for {
 			msg, ok := msgBus.ConsumeInbound(ctx)
 			if !ok {
@@ -240,12 +259,18 @@ func main() {
 		}
 	}()
 
-	// 启动 outbound dispatcher：从 bus 取出站消息，通过对应 FeishuClient 发送
+	// 启动 outbound dispatcher：从 bus 取出站消息，通过对应 Channel 发送
 	go runOutboundDispatcher(ctx, msgBus, clientMap)
+
+	// 终端模式
+	if *terminalMode {
+		runTerminalMode(ctx, clients)
+		return
+	}
 
 	// 如果是交互模式
 	if *interactive || os.Getenv("FEISHU_OPEN_ID") != "" {
-		runInteractiveMode(interactiveClient)
+		runInteractiveMode(interactiveFeishuClient)
 		return
 	}
 
@@ -259,6 +284,10 @@ func main() {
 
 // runInteractiveMode 运行交互模式
 func runInteractiveMode(client *channels.FeishuClient) {
+	if client == nil {
+		log.Fatal("Feishu client is required for interactive mode")
+	}
+
 	openID := os.Getenv("FEISHU_OPEN_ID")
 	if openID == "" {
 		log.Fatal("FEISHU_OPEN_ID is required for interactive mode")
@@ -308,8 +337,40 @@ func runInteractiveMode(client *channels.FeishuClient) {
 	client.Stop()
 }
 
+// runTerminalMode 运行终端模式
+func runTerminalMode(ctx context.Context, clients []channels.Channel) {
+	slog.Info("Terminal Mode: Start chatting with the Agent")
+	slog.Info("Type your message and press Enter to send")
+	slog.Info("Type 'quit' or 'exit' to stop, Ctrl+C to interrupt")
+
+	// 等待中断信号或客户端停止
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+
+	// 等待客户端停止（TerminalClient 会在收到 exit/quit 或 EOF 时停止）
+	stopped := make(chan struct{})
+	go func() {
+		// 等待 context 取消或所有客户端停止
+		<-ctx.Done()
+		close(stopped)
+	}()
+
+	select {
+	case <-sigCh:
+		slog.Info("Received interrupt signal")
+	case <-stopped:
+		slog.Debug("Context cancelled")
+	}
+
+	slog.Info("Stopping: Shutting down...")
+	for _, client := range clients {
+		client.Stop()
+	}
+	slog.Info("Stopped: Bye!")
+}
+
 // runWebSocketMode 运行 WebSocket 监听模式
-func runWebSocketMode(clients []*channels.FeishuClient) {
+func runWebSocketMode(clients []channels.Channel) {
 	slog.Info("Starting WebSocket connections to Feishu", "count", len(clients))
 	slog.Info("Send a message to the bot to start chatting")
 	slog.Info("Press Ctrl+C to stop")

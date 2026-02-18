@@ -155,7 +155,7 @@ func (e *Engine) sourceContentLocked(source string) string {
 	}
 	var lines []string
 	for _, j := range jobs {
-		lines = append(lines, FormatJob(j))
+		lines = append(lines, FormatJobWithMetadata(j))
 	}
 	return strings.Join(lines, "\n") + "\n"
 }

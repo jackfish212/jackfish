@@ -37,6 +37,9 @@ const (
 	ReceiveIDTypeChatID  = "chat_id"
 )
 
+// 编译时检查 FeishuClient 实现 Channel 接口
+var _ Channel = (*FeishuClient)(nil)
+
 // FeishuClient 飞书客户端
 type FeishuClient struct {
 	client   *lark.Client

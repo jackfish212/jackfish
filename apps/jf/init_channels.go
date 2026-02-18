@@ -12,13 +12,23 @@ import (
 
 // initChannels 初始化 Channel
 // 创建 channel 客户端并启动监听
-func initChannels(cfg *config.Config) ([]*channels.FeishuClient, error) {
+// 如果 terminalMode 为 true，只创建 TerminalClient
+func initChannels(cfg *config.Config, terminalMode bool) ([]channels.Channel, error) {
 	slog.Info("[Phase 3/3] 初始化 Channels...")
 
+	// Terminal 模式优先
+	if terminalMode {
+		slog.Info("Terminal mode enabled, creating TerminalClient")
+		client := channels.NewTerminalClient()
+		slog.Info("[Phase 3/3] Channels 初始化完成", "count", 1, "type", "terminal")
+		return []channels.Channel{client}, nil
+	}
+
+	// Feishu 模式
 	slog.Debug("Loading Feishu config")
 	feishuConfig := getFeishuConfig(cfg)
 
-	var clients []*channels.FeishuClient
+	var clients []channels.Channel
 	if feishuConfig != nil && feishuConfig.AppID != "" {
 		slog.Debug("Creating Feishu client", "app_id", feishuConfig.AppID)
 		client, err := channels.NewFeishuClient(

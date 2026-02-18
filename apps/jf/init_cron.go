@@ -30,7 +30,7 @@ func initCron(v *vos.VirtualOS, msgBus *bus.MessageBus, rootFS *mounts.MemFS) (*
 	slog.Info("初始化 Cron 引擎...")
 
 	// 创建 Engine，executor 通过 VOS Shell 执行命令
-	// 若 Job 设置了 ChannelKey，执行结果会通过 MessageBus 推送到对应聊天
+	// 若 Job 设置了 Channel + To，执行结果会通过 MessageBus 推送到对应聊天
 	engine := cron.NewEngine(func(ctx context.Context, job cron.Job) error {
 		user := job.User
 		if user == "" {
@@ -39,12 +39,13 @@ func initCron(v *vos.VirtualOS, msgBus *bus.MessageBus, rootFS *mounts.MemFS) (*
 		shell := v.Shell(user)
 		result := shell.Execute(ctx, job.Command)
 		if result.Code != 0 {
-			if job.ChannelKey != "" {
+			if job.Channel != "" && job.To != "" {
 				msgBus.PublishOutbound(bus.OutboundMessage{
-					ChannelKey: job.ChannelKey,
-					Content:    fmt.Sprintf("[cron] %s\n错误 (exit %d): %s", job.Command, result.Code, result.Output),
+					Channel: job.Channel,
+					ChatID:  job.To,
+					Content: fmt.Sprintf("[cron] %s\n错误 (exit %d): %s", job.Command, result.Code, result.Output),
 				})
-				slog.Info("cron job error sent to channel", "job", job.ID, "channel_key", job.ChannelKey)
+				slog.Info("cron job error sent to channel", "job", job.ID, "channel", job.Channel, "chat_id", job.To)
 			}
 			return &cron.ExecError{
 				Code:   result.Code,
@@ -52,12 +53,13 @@ func initCron(v *vos.VirtualOS, msgBus *bus.MessageBus, rootFS *mounts.MemFS) (*
 			}
 		}
 
-		if job.ChannelKey != "" && result.Output != "" {
+		if job.Channel != "" && job.To != "" && result.Output != "" {
 			msgBus.PublishOutbound(bus.OutboundMessage{
-				ChannelKey: job.ChannelKey,
-				Content:    result.Output,
+				Channel: job.Channel,
+				ChatID:  job.To,
+				Content: result.Output,
 			})
-			slog.Info("cron job output sent to channel", "job", job.ID, "channel_key", job.ChannelKey)
+			slog.Info("cron job output sent to channel", "job", job.ID, "channel", job.Channel, "chat_id", job.To)
 		}
 
 		slog.Debug("cron job output", "job", job.ID, "output", result.Output)

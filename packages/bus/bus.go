@@ -44,9 +44,9 @@ func (b *MessageBus) ConsumeInbound(ctx context.Context) (InboundMessage, bool) 
 func (b *MessageBus) PublishOutbound(msg OutboundMessage) {
 	select {
 	case b.outbound <- msg:
-		slog.Debug("bus: outbound published", "channel_key", msg.ChannelKey)
+		slog.Debug("bus: outbound published", "channel", msg.Channel, "chat_id", msg.ChatID)
 	default:
-		slog.Warn("bus: outbound channel full, dropping message", "channel_key", msg.ChannelKey)
+		slog.Warn("bus: outbound channel full, dropping message", "channel", msg.Channel, "chat_id", msg.ChatID)
 	}
 }
 

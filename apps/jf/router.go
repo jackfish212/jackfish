@@ -14,19 +14,21 @@ import (
 
 // MessageRouter 消息路由器
 type MessageRouter struct {
-	agentMgr  *AgentManager
-	shellCmds *ShellCommands
-	client    *channels.FeishuClient
-	msgBus    *bus.MessageBus
+	agentMgr   *AgentManager
+	shellCmds  *ShellCommands
+	client     channels.Channel
+	channelKey string // 当前通道的 key 前缀（如 "feishu" 或 "terminal"）
+	msgBus     *bus.MessageBus
 }
 
 // NewMessageRouter 创建消息路由器
-func NewMessageRouter(agentMgr *AgentManager, shellCmds *ShellCommands, client *channels.FeishuClient, msgBus *bus.MessageBus) *MessageRouter {
+func NewMessageRouter(agentMgr *AgentManager, shellCmds *ShellCommands, client channels.Channel, channelKey string, msgBus *bus.MessageBus) *MessageRouter {
 	return &MessageRouter{
-		agentMgr:  agentMgr,
-		shellCmds: shellCmds,
-		client:    client,
-		msgBus:    msgBus,
+		agentMgr:   agentMgr,
+		shellCmds:  shellCmds,
+		client:     client,
+		channelKey: channelKey,
+		msgBus:     msgBus,
 	}
 }
 
@@ -59,6 +61,16 @@ func (mr *MessageRouter) HandleBusMessage(busMsg *bus.InboundMessage) {
 	mr.HandleMessage(msg)
 }
 
+// replyText 回复文本消息（兼容飞书和终端）
+func (mr *MessageRouter) replyText(ctx context.Context, msg *channels.InboundMessage, content string) error {
+	// 对于飞书客户端，使用 ReplyText 以支持引用消息
+	if feishuClient, ok := mr.client.(*channels.FeishuClient); ok {
+		return feishuClient.ReplyText(ctx, msg, content)
+	}
+	// 对于其他客户端，使用 SendText
+	return mr.client.SendText(ctx, msg.ChatID, content)
+}
+
 // handleShellCommand 处理 Shell 命令
 func (mr *MessageRouter) handleShellCommand(msg *channels.InboundMessage) {
 	ctx := context.Background()
@@ -72,10 +84,11 @@ func (mr *MessageRouter) handleShellCommand(msg *channels.InboundMessage) {
 		return
 	}
 
-	result := mr.shellCmds.ExecuteShellCommand(ctx, command)
+	// 传递 channel 上下文给 shell 命令
+	result := mr.shellCmds.ExecuteShellCommand(ctx, command, mr.channelKey, msg.ChatID)
 
 	// 发送回复
-	if err := mr.client.ReplyText(ctx, msg, result); err != nil {
+	if err := mr.replyText(ctx, msg, result); err != nil {
 		slog.Error("Router failed to reply", "error", err)
 	}
 }
@@ -84,18 +97,18 @@ func (mr *MessageRouter) handleShellCommand(msg *channels.InboundMessage) {
 func (mr *MessageRouter) sendDebugInfo(msg *channels.InboundMessage) {
 	ctx := context.Background()
 
-	channelKey := "feishu:" + msg.ChatID
+	channelKey := mr.channelKey + ":" + msg.ChatID
 	bindings := mr.agentMgr.ListChannelBindings()
 	agent, _ := mr.agentMgr.GetChannelAgent(channelKey)
 
 	debugInfo := buildDebugInfo(channelKey, bindings, agent, msg)
 
-	// 群聊时 at 发送者
-	if msg.ChatType == "group" {
+	// 群聊时 at 发送者（仅飞书）
+	if msg.ChatType == "group" && mr.channelKey == "feishu" {
 		debugInfo = channels.FormatMention(msg.SenderID, msg.SenderName) + " " + debugInfo
 	}
 
-	if err := mr.client.ReplyText(ctx, msg, debugInfo); err != nil {
+	if err := mr.replyText(ctx, msg, debugInfo); err != nil {
 		slog.Error("Router failed to send debug info", "error", err)
 	}
 }
@@ -104,8 +117,8 @@ func (mr *MessageRouter) sendDebugInfo(msg *channels.InboundMessage) {
 func (mr *MessageRouter) handleAgentMessage(msg *channels.InboundMessage) {
 	ctx := context.Background()
 
-	// 使用 "feishu:chat_id" 格式获取 channel 对应的 Agent
-	channelKey := "feishu:" + msg.ChatID
+	// 使用 "platform:chat_id" 格式获取 channel 对应的 Agent
+	channelKey := mr.channelKey + ":" + msg.ChatID
 	bindings := mr.agentMgr.ListChannelBindings()
 
 	// 检查是否有明确的绑定
@@ -117,7 +130,8 @@ func (mr *MessageRouter) handleAgentMessage(msg *channels.InboundMessage) {
 	agent, _ := mr.agentMgr.GetChannelAgent(channelKey)
 
 	// 如果没有明确绑定但有可用 Agent，自动绑定并保存
-	if !hasExplicitBinding && agent != nil {
+	// 注意：终端模式不保存绑定
+	if !hasExplicitBinding && agent != nil && mr.channelKey != "terminal" {
 		slog.Info("Router auto-binding channel to agent", "channel", channelKey, "agent", agent.Name)
 		// 保存到配置（需要获取 app_id）
 		if mr.shellCmds != nil {
@@ -148,13 +162,21 @@ func (mr *MessageRouter) handleAgentMessage(msg *channels.InboundMessage) {
 }
 
 // handleAgentMessage 使用 Agent 处理消息
-func handleAgentMessage(ctx context.Context, client *channels.FeishuClient, msg *channels.InboundMessage, agent *Agent, channelKey string) {
+func handleAgentMessage(ctx context.Context, client channels.Channel, msg *channels.InboundMessage, agent *Agent, channelKey string) {
 	slog.Debug("Agent starting to process message", "sender", msg.SenderID)
 
-	// 创建流缓冲区，通过 SendFunc 闭包绑定 FeishuClient 的回复方法
-	sendFn := func(ctx context.Context, content string) error {
-		return client.ReplyText(ctx, msg, content)
+	// 创建发送函数（兼容飞书和终端）
+	var sendFn func(ctx context.Context, content string) error
+	if feishuClient, ok := client.(*channels.FeishuClient); ok {
+		sendFn = func(ctx context.Context, content string) error {
+			return feishuClient.ReplyText(ctx, msg, content)
+		}
+	} else {
+		sendFn = func(ctx context.Context, content string) error {
+			return client.SendText(ctx, msg.ChatID, content)
+		}
 	}
+
 	buffer := NewStreamBuffer(ctx, sendFn)
 	defer buffer.Close()
 

@@ -88,11 +88,36 @@ func (sc *ShellCommands) registerAdminCommands() {
 
 // ExecuteShellCommand 执行 Shell 命令
 // 会自动在 PATH (/bin, /sbin, /tools) 中查找命令
-func (sc *ShellCommands) ExecuteShellCommand(ctx context.Context, command string) string {
-	// 直接用 shell 执行，Shell 会自动在 PATH 中查找命令
-	// 去掉命令前的 ! 前缀（因为 ! 不在命令名中）
-	command = strings.TrimPrefix(command, "!")
-	return sc.executeVOSCommand(ctx, command)
+// channelType 和 chatID 用于设置 JF_CHANNEL 和 JF_TO 环境变量，供命令使用
+func (sc *ShellCommands) ExecuteShellCommand(ctx context.Context, command string, channelType, chatID string) string {
+	// 保存原始环境变量
+	origChannel := sc.shell.Env.Get("JF_CHANNEL")
+	origTo := sc.shell.Env.Get("JF_TO")
+
+	// 设置 channel 上下文环境变量
+	if channelType != "" {
+		sc.shell.Env.Set("JF_CHANNEL", channelType)
+	}
+	if chatID != "" {
+		sc.shell.Env.Set("JF_TO", chatID)
+	}
+
+	// 执行命令
+	result := sc.executeVOSCommand(ctx, command)
+
+	// 恢复原始环境变量
+	if origChannel != "" {
+		sc.shell.Env.Set("JF_CHANNEL", origChannel)
+	} else {
+		sc.shell.Env.Set("JF_CHANNEL", "")
+	}
+	if origTo != "" {
+		sc.shell.Env.Set("JF_TO", origTo)
+	} else {
+		sc.shell.Env.Set("JF_TO", "")
+	}
+
+	return result
 }
 
 // executeVOSCommand 执行 VOS Shell 命令

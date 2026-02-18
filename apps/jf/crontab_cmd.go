@@ -20,12 +20,18 @@ import (
 //	crontab --run N                 # 手动执行第 N 条任务
 //	echo "..." | crontab           # 从 stdin 替换 crontab
 //	crontab --all                   # 列出所有来源的任务
+//
+// 当从 Channel 执行时，新添加的任务会自动继承 JF_CHANNEL 和 JF_TO 环境变量作为投递目标。
 func makeCrontabCmd(engine *cron.Engine) func(ctx context.Context, args []string, stdin string) (string, error) {
 	return func(ctx context.Context, args []string, stdin string) (string, error) {
 		user := vos.Env(ctx, "USER")
 		if user == "" {
 			user = "default"
 		}
+
+		// 获取 channel 上下文（用于新任务的默认投递目标）
+		defaultChannel := vos.Env(ctx, "JF_CHANNEL")
+		defaultTo := vos.Env(ctx, "JF_TO")
 
 		// Parse flags
 		var (
@@ -105,7 +111,7 @@ func makeCrontabCmd(engine *cron.Engine) func(ctx context.Context, args []string
 
 		// Handle --append
 		if flagAppend != "" {
-			return appendToSource(engine, source, targetUser, flagAppend)
+			return appendToSource(engine, source, targetUser, flagAppend, defaultChannel, defaultTo)
 		}
 
 		// Handle stdin replacement
@@ -191,13 +197,40 @@ func runJobN(ctx context.Context, engine *cron.Engine, source string, n int) (st
 	return fmt.Sprintf("已执行: %s", cron.FormatJob(job)), nil
 }
 
-func appendToSource(engine *cron.Engine, source, user, line string) (string, error) {
+func appendToSource(engine *cron.Engine, source, user, line, defaultChannel, defaultTo string) (string, error) {
 	_, err := cron.ParseCrontab("validate", line)
 	if err != nil {
 		return fmt.Sprintf("error: 无效的 crontab 行: %v", err), nil
 	}
 
 	current := engine.SourceContent(source)
+
+	// 如果有默认 channel 上下文，为新任务添加元数据
+	// 但只在原行没有设置 channel/to 时才添加
+	if defaultChannel != "" || defaultTo != "" {
+		// 解析原行看是否已有 channel/to 设置
+		jobs, _ := cron.ParseCrontab("validate", line)
+		needsMeta := false
+		if len(jobs) > 0 && jobs[0].Channel == "" && jobs[0].To == "" {
+			needsMeta = true
+		}
+
+		if needsMeta {
+			// 为新任务添加元数据行
+			var metaParts []string
+			if defaultChannel != "" {
+				metaParts = append(metaParts, fmt.Sprintf("channel=%s", defaultChannel))
+			}
+			if defaultTo != "" {
+				metaParts = append(metaParts, fmt.Sprintf("to=%s", defaultTo))
+			}
+			if len(metaParts) > 0 {
+				metaLine := "# @job " + strings.Join(metaParts, " ")
+				line = metaLine + "\n" + line
+			}
+		}
+	}
+
 	newContent := current + line + "\n"
 
 	if err := engine.LoadSource(source, newContent); err != nil {
