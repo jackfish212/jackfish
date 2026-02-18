@@ -64,6 +64,12 @@ func initCron(v *vos.VirtualOS, msgBus *bus.MessageBus, rootFS *mounts.MemFS) (*
 		return nil
 	})
 
+	// 设置回调：当 crontab 变更时同步到 VOS
+	engine.SetOnChange(func(source, content string) {
+		ctx := context.Background()
+		syncSourceToVOS(ctx, v, source, content)
+	})
+
 	// 从 VOS 约定路径加载已有 crontab 文件
 	ctx := context.Background()
 	loadCrontabDir(ctx, v, engine, cronDropInDir, "cron.d")
@@ -85,6 +91,43 @@ func initCron(v *vos.VirtualOS, msgBus *bus.MessageBus, rootFS *mounts.MemFS) (*
 
 	slog.Info("Cron 引擎初始化完成")
 	return engine, nil
+}
+
+// syncSourceToVOS 将 cron source 的变更同步到 VOS 文件系统。
+// source 格式: "spool/<user>" 或 "cron.d/<file>"
+func syncSourceToVOS(ctx context.Context, v *vos.VirtualOS, source, content string) {
+	parts := strings.SplitN(source, "/", 2)
+	if len(parts) != 2 {
+		slog.Warn("cron sync: invalid source format", "source", source)
+		return
+	}
+	prefix, name := parts[0], parts[1]
+
+	var targetPath string
+	switch prefix {
+	case "spool":
+		targetPath = cronSpoolDir + "/" + name
+	case "cron.d":
+		targetPath = cronDropInDir + "/" + name
+	default:
+		slog.Warn("cron sync: unknown source prefix", "source", source)
+		return
+	}
+
+	if content == "" {
+		if err := v.Remove(ctx, targetPath); err != nil {
+			slog.Debug("cron sync: file removed or not found", "path", targetPath)
+		} else {
+			slog.Info("cron sync: removed file", "path", targetPath)
+		}
+		return
+	}
+
+	if err := v.Write(ctx, targetPath, strings.NewReader(content)); err != nil {
+		slog.Error("cron sync: failed to write file", "path", targetPath, "error", err)
+	} else {
+		slog.Info("cron sync: wrote file", "path", targetPath)
+	}
 }
 
 // loadCrontabDir 扫描 VOS 目录，将每个文件作为 crontab source 加载到 engine。

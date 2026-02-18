@@ -14,6 +14,11 @@ import (
 // The engine calls this when a job is due.
 type Executor func(ctx context.Context, job Job) error
 
+// OnSourceChange is the callback function type for source change notifications.
+// When a source is modified, the callback receives the source name and its new content.
+// If content is empty, the source was removed.
+type OnSourceChange func(source, content string)
+
 // LogEntry records a single job execution.
 type LogEntry struct {
 	Time     time.Time
@@ -43,6 +48,7 @@ type Engine struct {
 	executor Executor
 	logs     []LogEntry
 	maxLogs  int
+	onChange OnSourceChange // callback when source changes
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -57,6 +63,12 @@ func NewEngine(executor Executor) *Engine {
 		executor: executor,
 		maxLogs:  500,
 	}
+}
+
+// SetOnChange sets the callback function to be called when a source changes.
+// The callback receives the source name and its new content (empty if removed).
+func (e *Engine) SetOnChange(cb OnSourceChange) {
+	e.onChange = cb
 }
 
 // LoadSource parses crontab-format content and registers all jobs from the given source.
@@ -74,8 +86,6 @@ func (e *Engine) LoadSource(source, content string) error {
 	}
 
 	e.mu.Lock()
-	defer e.mu.Unlock()
-
 	if len(jobs) == 0 {
 		delete(e.sources, source)
 		slog.Debug("cron source cleared", "source", source)
@@ -83,15 +93,31 @@ func (e *Engine) LoadSource(source, content string) error {
 		e.sources[source] = jobs
 		slog.Info("cron source loaded", "source", source, "jobs", len(jobs))
 	}
+	// Get the content while holding the lock
+	newContent := e.sourceContentLocked(source)
+	onChange := e.onChange
+	e.mu.Unlock()
+
+	// Call callback outside the lock to avoid deadlocks
+	if onChange != nil {
+		onChange(source, newContent)
+	}
 	return nil
 }
 
 // RemoveSource removes all jobs from the given source.
 func (e *Engine) RemoveSource(source string) {
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	delete(e.sources, source)
+	onChange := e.onChange
+	e.mu.Unlock()
+
 	slog.Info("cron source removed", "source", source)
+
+	// Call callback outside the lock to avoid deadlocks
+	if onChange != nil {
+		onChange(source, "")
+	}
 }
 
 // AllJobs returns a copy of all registered jobs.
@@ -115,7 +141,15 @@ func (e *Engine) JobsBySource(source string) []Job {
 
 // SourceContent reconstructs the crontab text from jobs of the given source.
 func (e *Engine) SourceContent(source string) string {
-	jobs := e.JobsBySource(source)
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.sourceContentLocked(source)
+}
+
+// sourceContentLocked reconstructs the crontab text while holding the lock.
+// Must be called with e.mu held.
+func (e *Engine) sourceContentLocked(source string) string {
+	jobs := e.sources[source]
 	if len(jobs) == 0 {
 		return ""
 	}

@@ -2,6 +2,7 @@ package cron
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -201,4 +202,125 @@ func TestEngine_StartStop_启动和停止(t *testing.T) {
 
 	engine.Stop()
 	// Stop 应该正常返回，不死锁
+}
+
+func TestEngine_OnSourceChange_加载时触发回调(t *testing.T) {
+	var mu sync.Mutex
+	var changes []struct{ source, content string }
+
+	engine := NewEngine(func(ctx context.Context, job Job) error {
+		return nil
+	})
+	engine.SetOnChange(func(source, content string) {
+		mu.Lock()
+		changes = append(changes, struct{ source, content string }{source, content})
+		mu.Unlock()
+	})
+
+	err := engine.LoadSource("spool/default", "0 9 * * * /bin/cmd")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mu.Lock()
+	if len(changes) != 1 {
+		t.Fatalf("expected 1 callback, got %d", len(changes))
+	}
+	if changes[0].source != "spool/default" {
+		t.Errorf("source = %q, want spool/default", changes[0].source)
+	}
+	if changes[0].content == "" {
+		t.Error("content should not be empty")
+	}
+	if !strings.Contains(changes[0].content, "/bin/cmd") {
+		t.Errorf("content should contain /bin/cmd, got %q", changes[0].content)
+	}
+	mu.Unlock()
+}
+
+func TestEngine_OnSourceChange_删除时触发回调(t *testing.T) {
+	var mu sync.Mutex
+	var changes []struct{ source, content string }
+
+	engine := NewEngine(func(ctx context.Context, job Job) error {
+		return nil
+	})
+	engine.SetOnChange(func(source, content string) {
+		mu.Lock()
+		changes = append(changes, struct{ source, content string }{source, content})
+		mu.Unlock()
+	})
+
+	// 先加载一个 source
+	engine.LoadSource("spool/default", "0 9 * * * /bin/cmd")
+
+	// 清空之前记录
+	mu.Lock()
+	changes = nil
+	mu.Unlock()
+
+	// 删除 source
+	engine.RemoveSource("spool/default")
+
+	mu.Lock()
+	if len(changes) != 1 {
+		t.Fatalf("expected 1 callback on remove, got %d", len(changes))
+	}
+	if changes[0].source != "spool/default" {
+		t.Errorf("source = %q, want spool/default", changes[0].source)
+	}
+	if changes[0].content != "" {
+		t.Errorf("content should be empty on remove, got %q", changes[0].content)
+	}
+	mu.Unlock()
+}
+
+func TestEngine_OnSourceChange_空内容等同删除(t *testing.T) {
+	var mu sync.Mutex
+	var changes []struct{ source, content string }
+
+	engine := NewEngine(func(ctx context.Context, job Job) error {
+		return nil
+	})
+	engine.SetOnChange(func(source, content string) {
+		mu.Lock()
+		changes = append(changes, struct{ source, content string }{source, content})
+		mu.Unlock()
+	})
+
+	// 先加载
+	engine.LoadSource("spool/default", "0 9 * * * /bin/cmd")
+
+	// 清空之前记录
+	mu.Lock()
+	changes = nil
+	mu.Unlock()
+
+	// 用空内容加载，等同删除
+	engine.LoadSource("spool/default", "")
+
+	mu.Lock()
+	if len(changes) != 1 {
+		t.Fatalf("expected 1 callback, got %d", len(changes))
+	}
+	if changes[0].content != "" {
+		t.Errorf("content should be empty, got %q", changes[0].content)
+	}
+	mu.Unlock()
+}
+
+func TestEngine_OnSourceChange_无回调时不崩溃(t *testing.T) {
+	engine := NewEngine(func(ctx context.Context, job Job) error {
+		return nil
+	})
+	// 不设置 onChange
+
+	// 应该正常工作，不崩溃
+	err := engine.LoadSource("spool/default", "0 9 * * * /bin/cmd")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	engine.RemoveSource("spool/default")
+	// 应该正常返回
 }
